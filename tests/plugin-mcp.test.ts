@@ -88,14 +88,29 @@ describe('MCP v2 transport and plugin write receipts', () => {
     const view = await client.callTool({ name: 'get_inventory_view', arguments: {} });
     expect(pluginEnvelopeSchema.parse(view._meta?.['acornary/view']).version).toBe(2);
     const tools = (await client.listTools()).tools;
+    expect(tools.find((t) => t.name === 'confirm_catalog_change')?.annotations).toMatchObject({
+      readOnlyHint: false,
+      destructiveHint: true,
+    });
     for (const name of Object.keys(schemas) as Operation[]) {
       const tool = tools.find((tool) => tool.name === name)!;
       expect(tool, name).toBeDefined();
       expect(tool.description, name).toBeTruthy();
       expect(tool.annotations).toMatchObject({
-        readOnlyHint: reads.has(name),
-        destructiveHint: !reads.has(name),
-        idempotentHint: true,
+        readOnlyHint: reads.has(name) && !['begin_export', 'cancel_export'].includes(name),
+        destructiveHint:
+          name === 'cancel_export' ||
+          (!reads.has(name) &&
+            ![
+              'restock_items',
+              'create_items',
+              'create_items_batch',
+              'add_note',
+              'add_deadline',
+              'propose_catalog_change',
+            ].includes(name)),
+        idempotentHint: name !== 'begin_export',
+        openWorldHint: false,
       });
     }
     expect(tools.find((t) => t.name === 'open_inventory')?._meta?.ui).toMatchObject({
@@ -197,6 +212,34 @@ describe('MCP v2 transport and plugin write receipts', () => {
     );
   });
 
+  it('limits the additive widget channel to existing products and keeps the original scope check', async () => {
+    const context = await call('get_intake_context', { catalog_node_ids: [sku] });
+    const input = {
+      idempotency_key: randomUUID(),
+      policy_revision: context.policy_revision,
+      expected_revisions: context.expected_revisions,
+      lines: [{ product: { catalog_node_id: sku }, instances: [{ count: 2 }] }],
+    };
+    const args = { expected_scope: scope, operation: 'restock_items', input };
+    const name = 'apply_inventory_restock';
+    const advertised = (await client.listTools()).tools.find((t) => t.name === name)!;
+    expect(advertised.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    expect(advertised._meta?.ui).toEqual({ visibility: ['app'] });
+    expect(
+      (await client.callTool({ name, arguments: { ...args, operation: 'void_item' } })).isError,
+    ).toBe(true);
+    expect(
+      (
+        await client.callTool({
+          name,
+          arguments: { ...args, expected_scope: 'mcp:' + 'a'.repeat(64) },
+        })
+      ).isError,
+    ).toBe(true);
+    const result = await call(name, args);
+    expect(result.receipt.items).toHaveLength(2);
+    expect((await call('restock_items', input)).operation_id).toEqual(result.operation_id);
+  });
   it('validates all deadline receipts and full intake receipts', async () => {
     const item_id = await create();
     await change('add_deadline', item_id, { entry: { kind: 'SERVICE_DUE', due_on: '2026-11-01' } });

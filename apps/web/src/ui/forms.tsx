@@ -71,6 +71,7 @@ interface Draft {
   attempt?: Attempt;
   result?: WriteResult;
   proposalId?: string;
+  intakeException?: boolean;
   idempotencyKey?: string;
 }
 const titles: Record<string, string> = {
@@ -358,7 +359,7 @@ export function ActionSheet({
           (values.quantity && !intakeCapabilities.contents)
         )
           throw new Error('所选商品不支持草稿中的可选资料，请重新核对商品能力。');
-        operation = 'commit_intake';
+        operation = values.newProduct === 'true' ? 'commit_intake' : 'restock_items';
         const initial: unknown[] = [];
         const lifecycle = {
           ...(values.opening ? { opening: { state: values.opening } } : {}),
@@ -600,11 +601,23 @@ export function ActionSheet({
         return;
       }
       let attempt = draft.attempt ?? command();
-      if (!draft.attempt && attempt.operation === 'commit_intake') {
+      let exception = false;
+      if (
+        !draft.attempt &&
+        (attempt.operation === 'commit_intake' || attempt.operation === 'restock_items')
+      ) {
         const context = await read<any>('get_intake_context', {
           catalog_node_ids: [values.newProduct === 'true' ? values.productParent : values.sku],
           location_ids: values.parent ? [values.parent] : [],
         });
+        if (values.newProduct === 'true') {
+          const parent = context.referenced_catalog.find((r: any) => r.id === values.productParent);
+          const rule = [...(parent?.path ?? [])]
+            .reverse()
+            .map((n) => context.rules.find((r: any) => r.branch_id === n.id))
+            .find(Boolean);
+          exception = !rule?.allow_direct_products;
+        }
         const observed = Object.fromEntries(
           [...data.catalog, ...data.items].map((o) => [o.id, o.revision]),
         );
@@ -624,7 +637,12 @@ export function ActionSheet({
           },
         };
       }
-      const pending = { ...draft, attempt };
+      const pending = {
+        ...draft,
+        attempt,
+        intakeException:
+          attempt.operation === 'commit_intake' && (exception || draft.intakeException),
+      };
       setDraft(pending);
       // Persist the exact key and payload before dispatch: even a reload after a lost response is a safe retry.
       await persist(draftKey, pending);
@@ -637,18 +655,28 @@ export function ActionSheet({
         ) &&
           (attempt.payload.target as any)?.kind === 'CATALOG_NODE') ||
         (attempt.operation === 'correct_item' && !!attempt.payload.core);
-      if (needsGovernance && !attempt.payload.approval_id) {
+      if ((needsGovernance || pending.intakeException) && !attempt.payload.approval_id) {
         if (!draft.proposalId) {
           const proposal = (await write(
             'propose_catalog_change',
             {
               idempotency_key: `proposal:${attempt.payload.idempotency_key}`,
-              proposal: {
-                kind: 'catalog_command',
-                operation: attempt.operation,
-                input: attempt.payload,
-                reason: values.reason || '核对本次明确的目录修改',
-              },
+              proposal: pending.intakeException
+                ? {
+                    kind: 'intake_exception',
+                    intake: {
+                      lines: attempt.payload.lines,
+                      policy_revision: attempt.payload.policy_revision,
+                      expected_revisions: attempt.payload.expected_revisions,
+                    },
+                    reason: values.classificationReason || '仅本次新增商品并入库',
+                  }
+                : {
+                    kind: 'catalog_command',
+                    operation: attempt.operation,
+                    input: attempt.payload,
+                    reason: values.reason || '核对本次明确的目录修改',
+                  },
             },
             session.household_id,
             session.user_id,
@@ -683,6 +711,7 @@ export function ActionSheet({
                   ...d,
                   attempt: undefined,
                   proposalId: undefined,
+                  intakeException: undefined,
                   idempotencyKey: crypto.randomUUID(),
                 }
               : d,
@@ -697,6 +726,7 @@ export function ActionSheet({
                   ...d,
                   attempt: undefined,
                   proposalId: undefined,
+                  intakeException: undefined,
                   idempotencyKey: crypto.randomUUID(),
                 }
               : d,
@@ -833,7 +863,14 @@ export function ActionSheet({
         {draft.proposalId && !draft.attempt?.payload.approval_id && (
           <CatalogReview
             proposalId={draft.proposalId}
-            onApproved={(id) => {
+            onApproved={async (id, result) => {
+              if (result) {
+                const committed = { ...draft, result };
+                setDraft(committed);
+                await persist(draftKey, committed);
+                await complete(result);
+                return;
+              }
               const approved = {
                 ...draft,
                 attempt: draft.attempt
@@ -1128,6 +1165,7 @@ export function ActionSheet({
                                 values: { ...d.values, sku: candidate.id, newProduct: 'false' },
                                 attempt: undefined,
                                 proposalId: undefined,
+                                intakeException: undefined,
                               }
                             : d,
                         );

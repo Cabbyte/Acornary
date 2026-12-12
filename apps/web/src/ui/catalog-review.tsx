@@ -1,6 +1,12 @@
 import { Alert, Button, Card, Descriptions, Space } from 'antd';
 import { useEffect, useState } from 'react';
-import { governance, read } from '../lib/api';
+import {
+  ancestors,
+  itemName,
+  attr,
+  type WriteResult,
+} from '../../../../packages/contracts/src/web';
+import { ApiError, governance, read, write } from '../lib/api';
 import { useSession } from '../lib/session';
 import { useInventory } from '../lib/inventory';
 
@@ -9,7 +15,7 @@ export function CatalogReview({
   onApproved,
 }: {
   proposalId: string;
-  onApproved: (id: string) => void;
+  onApproved: (id: string, result?: WriteResult) => void | Promise<void>;
 }) {
   const { session } = useSession();
   const { data } = useInventory();
@@ -55,16 +61,81 @@ export function CatalogReview({
   };
   const proposal = review?.proposal;
   const rule = proposal?.rule;
+  const intake = proposal?.kind === 'intake_exception' ? proposal.intake : null;
+  const count = intake?.lines
+    .flatMap((line: any) => line.instances)
+    .reduce((n: number, i: any) => n + i.count, 0);
+  const describe = (line: any, instance: any) => {
+    const values = (id: string, attrs: any[] = []) =>
+      attrs.find((a) => a.template_id === id)?.values ?? {};
+    const defaults = intake.defaults ?? {};
+    const location = instance.parent_id === undefined ? defaults.parent_id : instance.parent_id;
+    const place = location
+      ? ancestors(location, data.items)
+          .map((a) => itemName(a, data))
+          .join(' / ') || '位置待核对'
+      : '未指定位置';
+    const fact = (type: string, key: string) =>
+      values(type, instance.initial_attributes)[key] ??
+      values(type, defaults.initial_attributes)[key];
+    const amount = fact('contents', 'remaining');
+    const expiry = {
+      ...values('lifecycle', defaults.initial_attributes).expiry,
+      ...values('lifecycle', instance.initial_attributes).expiry,
+    };
+    const kinds: Record<string, string> = {
+      USE_BY: '保质期',
+      BEST_BEFORE: '最佳食用期',
+      ESTIMATED: '计划吃完',
+    };
+    const opening = fact('lifecycle', 'opening')?.state;
+    const sku = data.catalog.find((n) => n.id === line.product.catalog_node_id);
+    const product = sku ? attr(sku, 'product') : values('product', line.product.initial_attributes);
+    return [
+      instance.display_name,
+      product?.brand,
+      product?.specification,
+      instance.count + ' 件',
+      place,
+      amount && '每件 ' + amount.value + ' ' + amount.unit,
+      expiry.date && (kinds[expiry.date_kind] ?? '日期') + ' ' + expiry.date,
+      opening === 'SEALED' ? '未开封' : opening === 'OPENED' ? '已开封' : null,
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  };
   const previous = review?.policy?.rules?.find((r: any) => r.branch_id === rule?.branch_id);
   const approve = async () => {
     setBusy(true);
     setError('');
     try {
-      const result = await governance<any>('confirm', {
-        proposal_id: proposalId,
-        challenge: review.challenge,
-      });
-      onApproved(result.approval_id);
+      const result =
+        review.status === 'APPROVED'
+          ? { approval_id: proposalId }
+          : await governance<any>('confirm', {
+              proposal_id: proposalId,
+              challenge: review.challenge,
+            });
+      if (intake) {
+        setReview({ ...review, status: 'APPROVED' });
+        const idempotency_key = 'intake:' + proposalId;
+        const saved = await write(
+          'commit_intake',
+          { ...intake, approval_id: result.approval_id, idempotency_key },
+          session.household_id,
+          session.user_id,
+          session.cache_key,
+        ).catch(async (error) => {
+          if (!(error instanceof ApiError) || error.code !== 'NETWORK') throw error;
+          const recovered = await read<WriteResult & { receipt: { approval_id?: string } }>(
+            'get_intake_receipt',
+            { idempotency_key },
+          ).catch(() => null);
+          if (recovered?.receipt?.approval_id !== proposalId) throw error;
+          return recovered;
+        });
+        await onApproved(result.approval_id, saved);
+      } else await onApproved(result.approval_id);
     } catch (e) {
       setError((e as Error).message);
     } finally {
@@ -72,7 +143,11 @@ export function CatalogReview({
     }
   };
   return (
-    <Card title="分类变更确认" size="small" style={{ margin: '12px 0' }}>
+    <Card
+      title={intake ? '本次入库 · ' + count + ' 件' : rule ? '长期分类规则' : '分类变更确认'}
+      size="small"
+      style={{ margin: '12px 0' }}
+    >
       {error && (
         <Alert
           type="error"
@@ -83,7 +158,13 @@ export function CatalogReview({
       {proposal && (
         <Space orientation="vertical" style={{ width: '100%' }}>
           <p>{proposal.reason}</p>
-          <strong>{review.effect}</strong>
+          <strong>
+            {intake
+              ? review.status === 'APPROVED'
+                ? '已批准，按原请求核对或继续入库。'
+                : '只适用于这批实物，不改变长期规则。'
+              : review.effect}
+          </strong>
           {rule ? (
             <Descriptions
               size="small"
@@ -144,6 +225,9 @@ export function CatalogReview({
                   {line.product.name ?? title(line.product.catalog_node_id)} ·{' '}
                   {line.instances.reduce((n: number, instance: any) => n + instance.count, 0)} 件 ·{' '}
                   {line.product.parent_id ? title(line.product.parent_id) : '沿用已有归类'}
+                  {line.instances.map((instance: any, index: number) => (
+                    <p key={index}>{describe(line, instance)}</p>
+                  ))}
                   {line.product.new_groups?.length
                     ? ` / ${line.product.new_groups.join(' / ')}`
                     : ''}
@@ -202,7 +286,7 @@ export function CatalogReview({
             </details>
           )}
           <details>
-            <summary>核对全部变更、逐件差异与依赖版本</summary>
+            <summary>查看原始请求与版本</summary>
             <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {JSON.stringify(proposal, null, 2)}
             </pre>
@@ -210,7 +294,9 @@ export function CatalogReview({
           <p>
             {rule
               ? '规则只约束今后的操作，不移动或修正旧记录。'
-              : '授权只适用于上述内容。确认后仍需提交原操作；本卡片不创建目录或实物。'}
+              : intake
+                ? '确认后将按上述明细整批入库。遇到中断可用同一笔请求恢复。'
+                : '授权只适用于上述内容。确认后仍需提交原操作。'}
           </p>
           <Button
             type="primary"
@@ -218,7 +304,13 @@ export function CatalogReview({
             disabled={session.can_write === false}
             onClick={() => void approve()}
           >
-            {rule ? '保存为长期规则' : '仅批准本次'}
+            {rule
+              ? '保存为长期规则'
+              : intake
+                ? review.status === 'APPROVED'
+                  ? '继续入库 ' + count + ' 件'
+                  : '仅本次批准并入库 ' + count + ' 件'
+                : '仅批准本次'}
           </Button>
         </Space>
       )}
@@ -227,27 +319,49 @@ export function CatalogReview({
 }
 export function PendingCatalogReviews() {
   const { session } = useSession();
-  const { data } = useInventory();
-  const [pending, setPending] = useState<any[]>([]);
+  const { data, refresh } = useInventory();
+  const [message, notify] = useState('');
+  const [pending, setPending] = useState<Array<{ id: string; kind: string }>>([]);
   useEffect(() => {
+    if (session.can_write === false) return;
+    if (data.pending_reviews) {
+      setPending(data.pending_reviews);
+      return;
+    }
     let active = true;
     void read<any>('get_catalog_policy', {})
       .then((p) => {
-        if (active) setPending(p.pending_proposals);
+        if (active)
+          setPending(
+            [...(p.ready_intakes ?? []), ...p.pending_proposals].map((r) => ({
+              id: r.id,
+              kind: r.proposal.kind,
+            })),
+          );
       })
       .catch(() => {});
     return () => {
       active = false;
     };
-  }, [session.cache_key, data.cached_at]);
+  }, [session.cache_key, session.can_write, data.pending_reviews, data.cached_at]);
   if (session.can_write === false) return null;
   return (
     <>
+      {message && <Alert type="success" closable onClose={() => notify('')} title={message} />}
       {pending.map((p) => (
         <CatalogReview
           key={p.id}
           proposalId={p.id}
-          onApproved={() => setPending((rows) => rows.filter((r) => r.id !== p.id))}
+          onApproved={(_, saved) => {
+            setPending((rows) => rows.filter((r) => r.id !== p.id));
+            if (saved) {
+              const total = saved.affected_objects.filter(
+                (o) => o.kind === 'ITEM' && o.before_revision === 0,
+              ).length;
+              notify('已入库 ' + total + ' 件，手机可按本次入库打印。');
+              void refresh().catch(() => notify('已入库 ' + total + ' 件，请刷新库存。'));
+            } else notify(p.kind === 'policy' ? '长期规则已保存。' : '已批准本次变更，尚未执行。');
+          }}
         />
       ))}
     </>

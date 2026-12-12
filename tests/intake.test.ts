@@ -65,7 +65,9 @@ const newProduct = (name = '鸡胸肉', extra = {}) => ({
   name,
   parent_id: branch,
   classification_reason: '食品分支允许直接挂食品',
-  initial_attributes: [attr('product', { brand: '农场甲', model: '标准', specification: '散装原切' })],
+  initial_attributes: [
+    attr('product', { brand: '农场甲', model: '标准', specification: '散装原切' }),
+  ],
   ...extra,
 });
 beforeAll(async () => {
@@ -121,6 +123,83 @@ beforeEach(async () => {
   ).affected_objects[0].id;
 });
 afterAll(() => pool.end());
+
+it('only a member can set their home and the hint never changes the authenticated household', async () => {
+  const current = await execute(ctx, 'get_connection_context', {});
+  expect(current.intake_home).toEqual({ available: false, preferred: false });
+  await expect(write('set_intake_home', { preferred: true })).rejects.toMatchObject({
+    code: 'NOT_FOUND',
+  });
+  const user = key();
+  await query(
+    pool,
+    `INSERT INTO "user"(id,name,email,"emailVerified") VALUES($1,'Tester',$2,true)`,
+    [user, user + '@example.test'],
+  );
+  await query(
+    pool,
+    'INSERT INTO household_members(id,user_id,household_id,actor_id) VALUES($1,$2,$3,$4)',
+    [key(), user, ctx.household_id, ctx.actor_id],
+  );
+  await write('set_intake_home', { preferred: true });
+  expect(await execute(ctx, 'get_connection_context', {})).toMatchObject({
+    household: current.household,
+    intake_home: { available: true, preferred: true },
+  });
+  await write('set_intake_home', { preferred: false });
+  expect((await execute(ctx, 'list_intake_preferences', {})).home.preferred).toBe(false);
+});
+it('separates same-name specifications, preserves legacy print requests and rejects stale places', async () => {
+  const { terminalSnapshot } = await import('../apps/server/src/terminal.js');
+  const { compactIntakeResult } = await import('../apps/server/src/intake.js');
+  const small = (
+    await approved('create_catalog_node', {
+      kind: 'SKU',
+      name: '鲜奶',
+      parent_id: branch,
+      initial_attributes: [attr('product', { brand: '农场甲', specification: '250 mL' })],
+    })
+  ).affected_objects[0].id;
+  const legacy = await write('create_items', { catalog_node_id: sku, count: 1 });
+  expect((await terminalSnapshot(ctx)).intake_batches?.[0].item_ids).toEqual([
+    legacy.affected_objects[0].id,
+  ]);
+  const c = await context([sku, small], [fridge]);
+  const target = {
+    catalog_node_id: sku,
+    location_id: fridge,
+    expected_revisions: c.expected_revisions,
+  };
+  const pref = await write('set_intake_preference', {
+    alias: '常用大瓶',
+    target,
+    expected_version: null,
+  });
+  const lines = [sku, small].map((catalog_node_id) => ({
+    product: { catalog_node_id },
+    instances: [{ count: 1 }],
+  }));
+  const result = await write('restock_items', {
+    policy_revision: c.policy_revision,
+    expected_revisions: c.expected_revisions,
+    lines,
+  });
+  expect(compactIntakeResult(result).items.map((i) => i.specification)).toEqual(['1L', '250 mL']);
+  await write('update_item', {
+    item_id: fridge,
+    display_name: '冷藏层',
+    expected_revisions: { [fridge]: c.expected_revisions[fridge] },
+  });
+  const revised = await context([sku], [fridge]);
+  expect(revised.preferences[0].valid).toBe(false);
+  await expect(
+    write('restock_items', {
+      policy_revision: c.policy_revision,
+      expected_revisions: revised.expected_revisions,
+      lines: [{ ...lines[0], preference_version: pref.version }],
+    }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+});
 it('restocks without policy bootstrap, keeps unknowns, returns full paths and recovers the exact receipt', async () => {
   const input = await batch(undefined, {
     defaults: { parent_id: fridge },
@@ -421,7 +500,11 @@ it('keeps confirmation outside generic HTTP/model commands and hides its challen
     const denied = await app.inject({
       method: 'POST',
       url: '/api/write/confirm_catalog_change',
-      headers: { origin: 'http://localhost:80', 'x-acornary-request': 'web', 'x-acornary-protocol': '2' },
+      headers: {
+        origin: 'http://localhost:80',
+        'x-acornary-request': 'web',
+        'x-acornary-protocol': '2',
+      },
       payload: { proposal_id: proposal.proposal_id, challenge: hidden.challenge },
     });
     expect(denied.statusCode).toBe(403);
@@ -465,7 +548,9 @@ it('supports exact top-level exceptions, normalized concurrent identity and an e
     'commit_intake',
     await batch(
       newProduct('ＡＢＣ食品', {
-        initial_attributes: [attr('product', { brand: 'FOO', model: '标准', specification: '500g' })],
+        initial_attributes: [
+          attr('product', { brand: 'FOO', model: '标准', specification: '500g' }),
+        ],
       }),
     ),
   );
@@ -474,7 +559,9 @@ it('supports exact top-level exceptions, normalized concurrent identity and an e
     'commit_intake',
     await batch(
       newProduct('abc食品', {
-        initial_attributes: [attr('product', { brand: ' foo ', model: '标准', specification: '500g' })],
+        initial_attributes: [
+          attr('product', { brand: ' foo ', model: '标准', specification: '500g' }),
+        ],
       }),
     ),
   );
@@ -642,4 +729,111 @@ it('does not let the retained batch endpoint bypass a confirmed placement restri
   await expect(
     write('create_items_batch', { items: [{ client_ref: 'one', catalog_node_id: sku }] }),
   ).rejects.toMatchObject({ code: 'CLASSIFICATION_CONFLICT' });
+});
+
+it('keeps personal aliases scoped, versioned and optional while handing off ordered batches', async () => {
+  const { terminalSnapshot } = await import('../apps/server/src/terminal.js');
+  const { compactIntakeResult } = await import('../apps/server/src/intake.js');
+  const target = {
+    catalog_node_id: sku,
+    location_id: fridge,
+    expected_revisions: (await context([sku], [fridge])).expected_revisions,
+  };
+  const save = { alias: '常买的鲜奶', expected_version: null, target };
+  const pref = await write('set_intake_preference', save);
+  await expect(write('set_intake_preference', save)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  const hints = await execute(ctx, 'get_intake_context', { names: [save.alias] });
+  expect(hints.preferences).toMatchObject([{ valid: true, version: pref.version }]);
+  expect(hints.locations.candidates[0].id).toBe(fridge);
+  const other = { ...ctx, actor_id: 'actor_' + key() };
+  await query(pool, "INSERT INTO actors(id,household_id,name) VALUES($1,$2,'Other')", [
+    other.actor_id,
+    ctx.household_id,
+  ]);
+  expect((await execute(other, 'list_intake_preferences', {})).preferences).toEqual([]);
+  const lines = [
+    {
+      product: { catalog_node_id: sku },
+      preference_version: pref.version,
+      instances: [{ count: 2 }, { count: 1, parent_id: null }],
+    },
+  ];
+  const request = {
+    idempotency_key: key(),
+    lines,
+    expected_revisions: hints.expected_revisions,
+    policy_revision: hints.policy_revision,
+  };
+  await expect(execute(other, 'restock_items', request)).rejects.toMatchObject({
+    code: 'REVISION_CONFLICT',
+  });
+  const first = await write('restock_items', request);
+  expect(first.receipt.items.map((i: any) => i.parent_id)).toEqual([fridge, fridge, null]);
+  expect(compactIntakeResult(first).items).toMatchObject([
+    { count: 2, brand: '农场甲', specification: '1L' },
+    { count: 1 },
+  ]);
+  const recent = await execute(ctx, 'get_intake_context', {
+    recall_previous: true,
+    names: ['鲜奶'],
+  });
+  expect(recent.suggestions_only).toContainEqual(
+    expect.objectContaining({ catalog_node_id: sku, location_id: fridge }),
+  );
+  expect(recent.preferences).toHaveLength(0);
+  const second = await write('restock_items', {
+    ...request,
+    idempotency_key: key(),
+    defaults: { parent_id: room },
+  });
+  expect(second.receipt.items[0].parent_id).toBe(room);
+  expect((await terminalSnapshot(ctx)).intake_batches).toEqual(
+    [second, first].map((r) => ({
+      operation_id: r.operation_id,
+      created_at: expect.any(String),
+      item_ids: r.receipt.items.map((i: any) => i.id),
+    })),
+  );
+  expect((await terminalSnapshot(other)).intake_batches).toEqual([]);
+  await write('set_intake_preference', { ...save, expected_version: pref.version, target: null });
+  await expect(
+    write('restock_items', { ...request, idempotency_key: key() }),
+  ).rejects.toMatchObject({ code: 'REVISION_CONFLICT' });
+  expect((await write('restock_items', request)).operation_id).toBe(first.operation_id);
+  await expect(write('restock_items', await batch(newProduct()))).rejects.toBeTruthy();
+});
+it('opens and subtracts exactly once, atomically, only when requested', async () => {
+  const { terminalSnapshot } = await import('../apps/server/src/terminal.js');
+  const initial_attributes = [
+    { ...attr('lifecycle', { opening: { state: 'SEALED' } }), template_version: 2 },
+    attr('contents', { remaining: { value: '1000', unit: 'mL' } }),
+  ];
+  const result = await write(
+    'restock_items',
+    await batch(undefined, { defaults: { initial_attributes } }),
+  );
+  const item = result.receipt.items[0];
+  const request = {
+    idempotency_key: key(),
+    item_id: item.id,
+    expected_revisions: { [item.id]: item.revision },
+    amount: { value: '200', unit: 'mL' },
+    opened_at: new Date().toISOString(),
+  };
+  await expect(
+    write('consume_item_content', { ...request, amount: { value: '1200', unit: 'mL' } }),
+  ).rejects.toBeTruthy();
+  expect((await terminalSnapshot(ctx, item.id)).items[0].opening_state).toBe('SEALED');
+  await write('consume_item_content', request);
+  await write('consume_item_content', request);
+  const updated = (await terminalSnapshot(ctx, item.id)).items[0];
+  expect(updated).toMatchObject({ opening_state: 'OPENED', remaining: { value: '800' } });
+  await write('consume_items', {
+    item_ids: [item.id],
+    expected_revisions: { [item.id]: updated.revision },
+  });
+  expect((await terminalSnapshot(ctx)).intake_batches).toEqual([]);
+  expect((await terminalSnapshot(ctx, item.id)).items[0].terminal).toBe(true);
 });

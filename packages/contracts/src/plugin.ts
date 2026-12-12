@@ -112,6 +112,7 @@ const snapshot = z
       }),
     ),
     cached_at: z.string(),
+    pending_reviews: z.array(z.object({ id: z.uuid(), kind: z.string() })).optional(),
   })
   .transform((data): SnapshotV2 => data);
 
@@ -141,6 +142,7 @@ export const pluginOpenTool = 'open_inventory';
 export const pluginReviewTool = 'get_catalog_review';
 export const pluginConfirmTool = 'confirm_catalog_change';
 export const pluginReviewMetaKey = 'acornary/catalog-review';
+export const pluginRestockTool = 'apply_inventory_restock';
 export const pluginWriteTool = 'apply_inventory_command';
 export const pluginWriteSchema = z.strictObject({
   expected_scope: z.string().regex(/^mcp:[a-f0-9]{64}$/),

@@ -47,7 +47,15 @@ class PrintJournal(
         if (epoch == generation && sessionScope() == value) mutable.value = restored
     }
     fun show() { mutable.update { it?.copy(visible = true) } }
-    fun open(items: List<StockItem>, size: LabelSize, density: Int, forceSingle: Boolean = false) {
+    suspend fun printedFingerprints(account: String) = withContext(Dispatchers.IO) {
+        dao.printedFingerprints(account).toSet()
+    }
+    fun configure(size: LabelSize, density: Int) {
+        val review = mutable.value ?: return
+        if (!review.visible || review.preparing || review.busy || review.id != null || !current(review)) return
+        open(review.pages.map { it.item }, size, density, selection = review.selected)
+    }
+    fun open(items: List<StockItem>, size: LabelSize, density: Int, forceSingle: Boolean = false, selection: Set<String>? = null) {
         val account = sessionScope() ?: return
         if (mutable.value?.busy == true || mutable.value?.preparing == true || printer.state.value.busy) return
         if (mutable.value?.pages?.any { it.status == "UNCERTAIN" } == true) { show(); return }
@@ -56,15 +64,19 @@ class PrintJournal(
         mutable.value = BatchReview(account, size, density, emptyList(), emptySet(), preparing = true)
         preparation = scope.launch {
             try {
-                val printed = withContext(Dispatchers.IO) { dao.printedFingerprints(account).toSet() }
+                val printed = printedFingerprints(account)
                 val pages = items.filter { it.canConsume }.distinctBy { it.id }.map { item ->
                     val hash = printFingerprint(item, size)
                     BatchLabel(item, hash, alreadyPrinted = hash in printed)
                 }
-                val candidates = if (forceSingle) pages else pages.filterNot { it.alreadyPrinted }
+                val candidates = when {
+                    selection != null -> pages.filter { it.item.id in selection }
+                    forceSingle -> pages
+                    else -> pages.filterNot { it.alreadyPrinted }
+                }
                 if (epoch == generation && ticket == preparationTicket && sessionScope() == account) mutable.value = BatchReview(account, size, density, pages,
                     if (candidates.size <= 100) candidates.map { it.item.id }.toSet() else emptySet(),
-                    message = if (candidates.size > 100) "候选超过 100 件，请手动选择最多 100 件，或取消后缩小筛选范围。" else null)
+                    message = if (candidates.size > 100) "候选超过 100 件，请手动选择最多 100 件，或取消后缩小筛选范围。" else if (selection!=null && selection.isNotEmpty()) "版式已更新，请重新核对预览和已打印标记。" else null)
             } catch (error: Exception) { if (epoch == generation && ticket == preparationTicket) mutable.update { it?.copy(preparing = false, message = error.message ?: "无法读取本机打印记录。") } }
         }
     }

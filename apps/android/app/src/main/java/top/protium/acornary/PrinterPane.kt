@@ -60,6 +60,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
     val prefs by model.prefs.collectAsStateWithLifecycle()
     val batch by model.printJournal.state.collectAsStateWithLifecycle()
     val locked=batch?.visible==true
+    val editable=!state.busy && (!locked || (batch?.id==null && batch?.preparing==false && batch?.busy==false))
     val size=if(locked) batch!!.size else LabelSize.from(prefs.labelSize)
     val density=if(locked) batch!!.density else prefs.printDensity
     val bitmap=remember(size) {LabelRenderer.render(LabelContent.test(size),size)}
@@ -118,11 +119,11 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
                         LabelPreview(bitmap)
                         Text("样张标记为打印测试，不对应库存。",style=MaterialTheme.typography.bodySmall)
                     }
-                    if(locked) Text("当前批次已固定纸张，返回物品页后可调整。",style=MaterialTheme.typography.bodySmall)
-                    TextButton(onClick={configure=!configure},enabled=!state.busy&&!locked) {Text("纸张与浓度")}
+                    if(locked) Text(if(batch?.id==null) "更换纸张会更新预览，保留勾选。请重新核对。" else "当前批次已开始，纸张已固定。",style=MaterialTheme.typography.bodySmall)
+                    TextButton(onClick={configure=!configure},enabled=editable) {Text("纸张与浓度")}
                     if(configure) {
-                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {LabelSize.entries.forEach {option->FilterChip(option==size,{model.preferences {it.copy(labelSize=option.key)}},label={Text(option.title)},enabled=!state.busy&&!locked)}}
-                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {(1..3).forEach {density->FilterChip(prefs.printDensity==density,{model.preferences {it.copy(printDensity=density)}},label={Text("浓度 $density")},enabled=!state.busy&&!locked)}}
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {LabelSize.entries.forEach {option->FilterChip(option==size,{if(locked) model.printJournal.configure(option,density); model.preferences {it.copy(labelSize=option.key)}},label={Text(option.title)},enabled=editable)}}
+                        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {(1..3).forEach {level->FilterChip(density==level,{if(locked) model.printJournal.configure(size,level); model.preferences {it.copy(printDensity=level)}},label={Text("浓度 $level")},enabled=editable)}}
                     }
                 }
                 if(testing) Button(onClick={printer.print(bitmap,density)},enabled=state.connected&&!state.busy&&!state.uncertain&&!locked,shape=MaterialTheme.shapes.small,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)) {Text("打印测试标签（1 张）")}

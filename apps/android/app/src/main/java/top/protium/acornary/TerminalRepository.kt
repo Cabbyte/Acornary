@@ -58,10 +58,11 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
                     if (epoch != generation) return@withTimeout
                     withContext(Dispatchers.IO) {
                         val previous = mutable.value.session
+                        if (previous?.scope != session.scope) clearSelection()
                         dao.snapshot(CacheEntry("session", wire.encodeToString(session), System.currentTimeMillis()),
                             CacheEntry("${session.scope}:snapshot", wire.encodeToString(snapshot), System.currentTimeMillis()), previous != null && previous.scope != session.scope)
                         mutable.update { old -> old.copy(loading = false, session = session, snapshot = snapshot, online = true, authExpired = false,
-                            selected = old.selected?.let { selected -> snapshot.items.find { it.id == selected.id } ?: selected }, pending = dao.pending(session.scope)) }
+                            selected = old.selected?.let { selected -> snapshot.items.find { it.id == selected.id } ?: selected.takeIf { it.terminal } }, pending = dao.pending(session.scope)) }
                     }
                 }
             }
@@ -77,25 +78,30 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
         }
     }
     suspend fun select(id: String) {
-        selectedRequest = id
+        val request = Any()
+        selectedRequest = request
         val epoch = generation
         val session = mutable.value.session ?: return
         val cached = withContext(Dispatchers.IO) { dao.get("${session.scope}:detail:$id")?.json?.let { runCatching { wire.decodeFromString<ItemDetail>(it) }.getOrNull() } }
         val item = mutable.value.snapshot?.items?.find { it.id == id } ?: cached?.item
-        if (epoch != generation || selectedRequest != id) return
+        if (epoch != generation || selectedRequest !== request || mutable.value.session?.scope != session.scope) return
         mutable.update { it.copy(selected = item, notes = cached?.notes ?: emptyList(), history = emptyList(), historyLoaded = false, historyCursor = null, selectedOffline = true, message = null) }
         if (!connected()) { if (item == null) message("离线缓存中没有这个物品，联网后再试。"); return }
         try {
             val detail = wire.decodeFromString<ItemDetail>(api.get("/items/$id"))
             require(detail.item.id == id && detail.household.id == session.household.id)
             commitMutex.withLock {
-                if (epoch != generation) return
+                if (epoch != generation || selectedRequest !== request || mutable.value.session?.scope != session.scope) return
                 withContext(Dispatchers.IO) { dao.put(CacheEntry("${session.scope}:detail:$id", wire.encodeToString(detail), System.currentTimeMillis())) }
-                if (selectedRequest == id) mutable.update { it.copy(selected = detail.item, notes = detail.notes, selectedOffline = false, online = true) }
+                if (selectedRequest === request) mutable.update { it.copy(selected = detail.item, notes = detail.notes, selectedOffline = false, online = true) }
             }
-        } catch (error: Exception) { if (epoch == generation && selectedRequest == id) handle(error) }
+        } catch (error: Exception) { if (epoch == generation && selectedRequest === request) handle(error) }
     }
-    private var selectedRequest: String? = null
+    @Volatile private var selectedRequest: Any? = null
+    fun clearSelection() {
+        selectedRequest = null
+        mutable.update { it.copy(selected = null, selectedOffline = false, notes = emptyList(), history = emptyList(), historyLoaded = false, historyCursor = null) }
+    }
     /** Fresh read for a physical label; never fall back to cached data or change the selected item. */
     suspend fun itemForLabel(id: String, scope: String): StockItem {
         val epoch = generation
@@ -126,16 +132,22 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
     }
     suspend fun history() {
         val item = mutable.value.selected ?: return
+        val request = selectedRequest ?: return
         val cursor = mutable.value.historyCursor
         if (mutable.value.historyLoaded && cursor == null) return
         val epoch = generation
         try {
             val suffix = cursor?.let { "&cursor=${java.net.URLEncoder.encode(it, "UTF-8")}" } ?: ""
             val page = wire.decodeFromString<HistoryPage>(api.get("/items/${item.id}/history?limit=20$suffix"))
-            if (epoch == generation && selectedRequest == item.id) mutable.update { it.copy(history = (it.history + page.data).distinctBy { h -> h.id }, historyCursor = page.next_cursor, historyLoaded = true) }
+            if (epoch == generation && selectedRequest === request) mutable.update { it.copy(history = (it.history + page.data).distinctBy { h -> h.id }, historyCursor = page.next_cursor, historyLoaded = true) }
         } catch (error: Exception) { if (epoch == generation) handle(error) }
     }
-    suspend fun command(name: String, item: StockItem, amount: String? = null, accuracy: String = "ESTIMATED") = commandMutex.withLock {
+    suspend fun command(name: String, item: StockItem, amount: String? = null, accuracy: String = "ESTIMATED", openNow: Boolean = false) = commandMutex.withLock {
+        val current = mutable.value
+        if (current.selected != item || !current.online || current.selectedOffline || current.busy || selectedRequest == null) {
+            message("请重新核对当前物品后操作。")
+            return@withLock
+        }
         val session = mutable.value.session ?: return@withLock
         if (!connected()) { message("当前离线，库存操作未提交。"); return@withLock }
         if (mutable.value.pending.isNotEmpty()) { message("请先核对上一笔结果待确认的操作。"); return@withLock }
@@ -150,37 +162,66 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
                     require(item.canConsume)
                     val remaining = requireNotNull(item.remaining)
                     put("item_id", item.id); put("accuracy", accuracy)
+                    if (openNow) {
+                        require(item.opening_state=="SEALED" && item.canOpen)
+                        put("opened_at", Instant.now().toString())
+                    }
                     putJsonObject("amount") { put("value", validateAmount(requireNotNull(amount), remaining)); put("unit", remaining.unit) }
                 }
                 else -> error("不支持的操作")
             }
         }.toString()
         val operation = PendingOperation(key, session.scope, item.id, name, body, System.currentTimeMillis())
-        commitMutex.withLock { withContext(Dispatchers.IO) { dao.insert(operation); mutable.update { it.copy(pending = dao.pending(session.scope)) } } }
+        val request = selectedRequest
+        commitMutex.withLock {
+            if(mutable.value.session?.scope != session.scope || request !== selectedRequest || mutable.value.selected != item) return
+            withContext(Dispatchers.IO) { dao.insert(operation); mutable.update { it.copy(pending = dao.pending(session.scope)) } } }
         send(operation)
     }
     suspend fun resolve(operation: PendingOperation, retry: Boolean) = commandMutex.withLock {
+        val request = selectedRequest
         if (mutable.value.session?.scope != operation.scope) return@withLock
         if (!connected()) { message("联网后才能核对操作结果。"); return@withLock }
         try {
             val result = wire.parseToJsonElement(api.get("/operations/${operation.key}")).jsonObject
             if (result["status"]?.jsonPrimitive?.content == "committed") {
-                finish(operation); message("已确认操作完成。"); refresh(); select(operation.itemId)
+                finish(operation); refreshResult(operation,request)
             } else if (retry) send(operation) else message("暂未查到已提交结果。可使用原请求重试，不会重复扣减。")
         } catch (error: Exception) { handle(error) }
     }
+    private suspend fun refreshResult(operation: PendingOperation, request: Any?, conflict: Boolean = false) {
+        val wasSelected = request != null && selectedRequest === request && mutable.value.selected?.id == operation.itemId
+        refresh()
+        if (mutable.value.session?.scope != operation.scope) return
+        if (wasSelected && selectedRequest === request) select(operation.itemId)
+        if (mutable.value.session?.scope != operation.scope) return
+        if (conflict) { message("物品已更新，请核对最新数据后重新提交。"); return }
+        val state = mutable.value
+        val item = state.selected?.takeIf { it.id==operation.itemId && !state.selectedOffline }
+        val suffix = operation.itemId.takeLast(6)
+        val amount = wire.parseToJsonElement(operation.json).jsonObject["amount"]?.jsonObject
+        val deducted = amount?.let { "已扣 "+it.getValue("value").jsonPrimitive.content+" "+it.getValue("unit").jsonPrimitive.content } ?: "已扣减"
+        message(when {
+            operation.command=="consume_items" -> "$suffix · 已整件用完"
+            operation.command=="open_item" -> "$suffix · 已开封"
+            item!=null -> "$suffix · $deducted，剩余 ${item.quantity()} · ${lifecycleLabel(item)}"
+            else -> "$suffix · $deducted，请刷新查看余量"
+        })
+    }
     private suspend fun send(operation: PendingOperation) {
+        if (mutable.value.session?.scope != operation.scope) return
+        val request = selectedRequest
         val epoch = generation
         mutable.update { it.copy(busy = true) }
         try {
             withTimeout(30_000) { api.post("/commands/${operation.command}", operation.json) }
             if (epoch != generation) return
-            finish(operation); refresh(); select(operation.itemId); message("操作已完成。")
+            finish(operation); refreshResult(operation,request)
         } catch (error: Exception) {
             if (epoch != generation) return
             if (error is ApiFailure && error.status in 400..499 && error.status !in listOf(401, 408, 429) && error.code != "TERMINAL_AUTH_INVALID") {
                 finish(operation)
-                if (error.code == "REVISION_CONFLICT") { refresh(); select(operation.itemId); message("物品已被其他操作更新，请核对最新数据后重新提交。") }
+                if (error.code == "REVISION_CONFLICT") { refreshResult(operation,request,true) }
                 else handle(error)
             } else if (error is LoginRequired || error is ApiFailure && (error.status == 401 || error.code == "TERMINAL_AUTH_INVALID")) handle(error)
             else {
@@ -188,7 +229,7 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
                     wire.parseToJsonElement(api.get("/operations/${operation.key}")).jsonObject["status"]?.jsonPrimitive?.content == "committed"
                 } }.getOrDefault(false)
                 if (epoch != generation) return
-                if (committed) { finish(operation); refresh(); select(operation.itemId); message("已核对，操作完成。") }
+                if (committed) { finish(operation); refreshResult(operation,request) }
                 else message("结果待确认，请先核对；重试将使用同一请求，不会重复扣减。")
             }
         } finally { if (epoch == generation) mutable.update { it.copy(busy = false) } }

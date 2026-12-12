@@ -43,6 +43,7 @@ export interface TerminalSnapshot {
   household: { id: string; name: string; timezone: string };
   synced_at: string;
   items: TerminalItem[];
+  intake_batches?: { operation_id: string; created_at: string; item_ids: string[] }[];
 }
 export const historyQuery = z.strictObject({
   cursor: z.string().max(200).optional(),

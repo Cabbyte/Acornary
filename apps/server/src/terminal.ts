@@ -57,7 +57,7 @@ export async function terminalSnapshot(
       items: (
         await query(
           c,
-          'SELECT id,parent_id,catalog_node_id,display_name,revision,attributes,created_at,label_updated_at FROM items WHERE household_id=$1 ORDER BY created_at,id',
+          "SELECT id,parent_id,catalog_node_id,display_name,revision,attributes,created_at,label_updated_at FROM items WHERE household_id=$1 AND record_state='VALID' ORDER BY created_at,id",
           [ctx.household_id],
         )
       ).rows,
@@ -74,7 +74,9 @@ export async function terminalSnapshot(
       return {
         id: i.id,
         created_at: new Date(i.created_at).toISOString(),
-        label_updated_at: new Date((i as typeof i & { label_updated_at: string }).label_updated_at).toISOString(),
+        label_updated_at: new Date(
+          (i as typeof i & { label_updated_at: string }).label_updated_at,
+        ).toISOString(),
         name: itemName(i, data),
         brand: product?.brand ?? '',
         specification: product?.specification ?? '',
@@ -94,7 +96,28 @@ export async function terminalSnapshot(
         location: locationName(i, data),
       };
     });
+    const active = new Set(items.filter((i) => !i.is_container && !i.terminal).map((i) => i.id));
+    const batches = itemId
+      ? []
+      : (
+          await query(
+            c,
+            `SELECT created_at,result->>'operation_id' AS operation_id,
+        CASE WHEN result ? 'receipt' THEN ARRAY(SELECT item->>'id' FROM jsonb_array_elements(result->'receipt'->'items') item)
+             ELSE ARRAY(SELECT jsonb_array_elements_text(result->'print_item_ids')) END AS item_ids
+        FROM operations WHERE household_id=$1 AND actor_id=$2 AND (result ? 'receipt' OR result ? 'print_item_ids')
+        ORDER BY created_at DESC, idempotency_key DESC LIMIT 20`,
+            [ctx.household_id, ctx.actor_id],
+          )
+        ).rows
+          .map((r) => ({
+            operation_id: r.operation_id,
+            created_at: new Date(r.created_at).toISOString(),
+            item_ids: r.item_ids.filter((id: string) => active.has(id)),
+          }))
+          .filter((b) => b.item_ids.length);
     return {
+      ...(!itemId ? { intake_batches: batches } : {}),
       version: 1,
       household,
       synced_at: data.cached_at,

@@ -67,8 +67,8 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     }
     fun select(id: String) = viewModelScope.launch { repo.select(id) }
     fun history() = viewModelScope.launch { repo.history() }
-    fun command(name: String, item: StockItem, amount: String? = null) = viewModelScope.launch {
-        try { repo.command(name, item, amount) } catch (error: IllegalArgumentException) { repo.message(error.message ?: "请核对输入。") }
+    fun command(name: String, item: StockItem, amount: String? = null, openNow: Boolean = false) = viewModelScope.launch {
+        try { repo.command(name, item, amount, openNow=openNow) } catch (error: IllegalArgumentException) { repo.message(error.message ?: "请核对输入。") }
     }
     fun resolve(operation: PendingOperation, retry: Boolean) = viewModelScope.launch { repo.resolve(operation, retry) }
     fun preferences(transform: (TerminalPrefs) -> TerminalPrefs) = viewModelScope.launch { app.preferences.update(transform) }

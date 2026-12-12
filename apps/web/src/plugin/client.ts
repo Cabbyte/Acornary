@@ -8,6 +8,7 @@ import {
   pluginConfirmTool,
   pluginReviewMetaKey,
   pluginViewTool,
+  pluginRestockTool,
   pluginWriteTool,
   pluginWriteResultSchema,
   type PluginEnvelope,
@@ -49,6 +50,7 @@ export class PluginClient implements InventoryTransport {
   );
   onChange: (envelope: PluginEnvelope) => void = () => {};
   onInvalidate: () => void = () => {};
+  onPermissionError: (message: string) => void = () => {};
   onExpired: () => void = () => {};
   constructor() {
     this.app.addEventListener('toolresult', (result) => {
@@ -149,14 +151,19 @@ export class PluginClient implements InventoryTransport {
       const failure =
         error instanceof ApiError
           ? error
-          : /\b(401|403)\b|unauthorized|forbidden|insufficient.scope/i.test(String(error))
-            ? new ApiError('UNAUTHORIZED', messages.UNAUTHORIZED, 401)
-            : new ApiError('NETWORK', messages.NETWORK);
-      if (failure.status === 401 || failure.status === 403) {
+          : /\b403\b|forbidden|insufficient.scope/i.test(String(error))
+            ? new ApiError('FORBIDDEN', messages.FORBIDDEN, 403)
+            : /\b401\b|unauthorized/i.test(String(error))
+              ? new ApiError('UNAUTHORIZED', messages.UNAUTHORIZED, 401)
+              : new ApiError('NETWORK', messages.NETWORK);
+      if (failure.status === 403)
+        this.onPermissionError('当前连接无权执行此操作。请核对所选家庭与读写权限。');
+      if (failure.status === 401) {
         this.select(null);
         this.onExpired();
       }
       if (failure.code === 'SESSION_CHANGED') {
+        this.onPermissionError('连接已变更，正在刷新。请核对家庭后重新操作。');
         this.select(null);
         this.onInvalidate();
       }
@@ -182,7 +189,7 @@ export class PluginClient implements InventoryTransport {
     if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
     this.accept(envelope);
     if (previous !== envelope.session.cache_key)
-      throw new ApiError('UNAUTHORIZED', '连接账号或家庭已改变，正在重新加载。', 401);
+      throw new ApiError('SESSION_CHANGED', '连接账号或家庭已改变，正在重新加载。', 409);
     return envelope.snapshot;
   }
   async context(): Promise<ConnectionContext> {
@@ -190,7 +197,21 @@ export class PluginClient implements InventoryTransport {
     return result.structuredContent as ConnectionContext;
   }
   async read<T>(name: Operation | 'get_note', input: unknown, signal?: AbortSignal): Promise<T> {
-    return (await this.call(name, input, signal)).structuredContent as T;
+    const result = (await this.call(name, input, signal)).structuredContent;
+    if (name === 'get_intake_receipt') {
+      const saved = result as {
+        operation_id?: string;
+        receipt?: { approval_id?: string; item_count: number };
+      };
+      if (
+        saved?.operation_id &&
+        saved.receipt?.approval_id &&
+        (input as { idempotency_key?: string }).idempotency_key ===
+          'intake:' + saved.receipt.approval_id
+      )
+        this.announceIntake(saved.operation_id, saved.receipt.item_count);
+    }
+    return result as T;
   }
   async write(
     name: Operation,
@@ -204,19 +225,37 @@ export class PluginClient implements InventoryTransport {
       household !== this.envelope?.session.household_id ||
       userId !== this.envelope?.session.user_id
     )
-      throw new ApiError('UNAUTHORIZED', '连接账号或家庭已改变，请重新打开操作。', 401);
+      throw new ApiError('SESSION_CHANGED', '连接账号或家庭已改变，请重新打开操作。', 409);
     if (!this.envelope?.session.can_write)
       throw new ApiError('FORBIDDEN', '当前连接只有读取权限。', 403);
     // Reject retired draft payloads before dispatch without changing the exact
     // original request (including its idempotency key) on retries.
     if (!schemas[name].safeParse(payload).success)
       throw new ApiError('ATTRIBUTE_VALIDATION_FAILED', '操作格式已过期，请重新打开操作。', 400);
-    const result = await this.call(pluginWriteTool, {
+    const result = await this.call(name === 'restock_items' ? pluginRestockTool : pluginWriteTool, {
       expected_scope: scope,
       operation: name,
       input: payload,
     });
-    return pluginWriteResultSchema.parse(result.structuredContent);
+    const saved = pluginWriteResultSchema.parse(result.structuredContent);
+    if ((name === 'commit_intake' || name === 'restock_items') && saved.changed) {
+      const count = saved.affected_objects.filter(
+        (o) => o.kind === 'ITEM' && o.before_revision === 0,
+      ).length;
+      this.announceIntake(saved.operation_id, count);
+    }
+    return saved;
+  }
+  private announceIntake(operation_id: string, count: number) {
+    void this.app
+      .updateModelContext(
+        {
+          content: [{ type: 'text', text: '松仓已完成入库 ' + count + ' 件。无需再次提交。' }],
+          structuredContent: { committed_intake: { operation_id, item_count: count } },
+        },
+        { timeout: 5000 },
+      )
+      .catch(() => {});
   }
   async governance<T>(action: 'review' | 'confirm', input: unknown): Promise<T> {
     if (!this.envelope?.session.can_write)

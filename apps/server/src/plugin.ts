@@ -22,12 +22,14 @@ import {
   pluginReviewMetaKey,
   pluginOpenTool,
   pluginViewTool,
+  pluginRestockTool,
   pluginWriteTool,
   pluginWriteSchema,
   pluginWriteResultSchema,
 } from '../../../packages/contracts/src/plugin.js';
 import { DomainError } from '../../../packages/domain/src/index.js';
 import { execute, type Context } from './service.js';
+import { pool, query } from './db.js';
 import { webSnapshotV2 } from './web.js';
 import { inventoryIcons } from './plugin-icons.js';
 
@@ -99,7 +101,7 @@ export function registerInventoryApp(
         ).extend({ expected_scope: z.string() }) as any,
         annotations: {
           readOnlyHint: false,
-          destructiveHint: false,
+          destructiveHint: tool === pluginConfirmTool,
           idempotentHint: tool === pluginConfirmTool,
           openWorldHint: false,
         },
@@ -144,60 +146,68 @@ export function registerInventoryApp(
       },
     );
   }
-  registerAppTool(
-    server,
-    pluginWriteTool,
-    {
-      title: '提交库存界面修改',
-      description: '仅提交当前 UI 会话的明确修改。预期会话只用于一致性检查，不选择身份或家庭。',
-      inputSchema: deferredInput(pluginWriteSchema),
-      outputSchema: pluginWriteResultSchema,
-      annotations: {
-        readOnlyHint: false,
-        destructiveHint: true,
-        idempotentHint: true,
-        openWorldHint: false,
+  for (const tool of [pluginRestockTool, pluginWriteTool]) {
+    const restock = tool === pluginRestockTool;
+    const schema = restock
+      ? pluginWriteSchema.extend({ operation: z.literal('restock_items') })
+      : pluginWriteSchema;
+    registerAppTool(
+      server,
+      tool,
+      {
+        title: restock ? '仅为已有商品补货' : '提交库存界面修改',
+        description: restock
+          ? '仅按当前界面提交已有商品新增实物，不允许改动目录、覆盖或核销。'
+          : '仅提交当前 UI 会话的明确修改。预期会话只用于一致性检查，不选择身份或家庭。',
+        inputSchema: deferredInput(schema),
+        outputSchema: pluginWriteResultSchema,
+        annotations: {
+          readOnlyHint: false,
+          destructiveHint: !restock,
+          idempotentHint: true,
+          openWorldHint: false,
+        },
+        _meta: {
+          ui: { visibility: ['app'] },
+          ...(cloud ? { securitySchemes: [{ type: 'oauth2', scopes: ['inventory:write'] }] } : {}),
+        },
       },
-      _meta: {
-        ui: { visibility: ['app'] },
-        ...(cloud ? { securitySchemes: [{ type: 'oauth2', scopes: ['inventory:write'] }] } : {}),
+      async (raw) => {
+        try {
+          const parsed = schema.safeParse(raw);
+          if (!parsed.success)
+            throw new DomainError('ATTRIBUTE_VALIDATION_FAILED', 'Invalid UI command.', {
+              issues: parsed.error.issues,
+            });
+          const args = parsed.data;
+          const current = identity();
+          if (!current?.scopes.has('inventory:write'))
+            throw new DomainError('FORBIDDEN', 'OAuth write scope is required.');
+          if (args.expected_scope !== pluginScope(current, cloud))
+            throw new DomainError('SESSION_CHANGED', 'The UI authorization context has changed.');
+          // Compare before entering execute(), including its idempotency replay.
+          // This request's authenticated context is fixed; the input cannot replace it.
+          assertMcpAttachmentTransport(args.operation);
+          const result = pluginWriteResultSchema.parse(
+            await execute({ ...current.ctx, source: 'MCP_UI' }, args.operation, args.input),
+          );
+          return {
+            content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+            structuredContent: result,
+            _meta: { 'acornary/trace': traceMetadata() },
+          };
+        } catch (error) {
+          const rejected = mcpFailure(error);
+          return {
+            isError: true,
+            content: [{ type: 'text' as const, text: JSON.stringify({ error: rejected }) }],
+            structuredContent: { error: rejected },
+            _meta: { 'acornary/trace': traceMetadata() },
+          };
+        }
       },
-    },
-    async (raw) => {
-      try {
-        const parsed = pluginWriteSchema.safeParse(raw);
-        if (!parsed.success)
-          throw new DomainError('ATTRIBUTE_VALIDATION_FAILED', 'Invalid UI command.', {
-            issues: parsed.error.issues,
-          });
-        const args = parsed.data;
-        const current = identity();
-        if (!current?.scopes.has('inventory:write'))
-          throw new DomainError('FORBIDDEN', 'OAuth write scope is required.');
-        if (args.expected_scope !== pluginScope(current, cloud))
-          throw new DomainError('SESSION_CHANGED', 'The UI authorization context has changed.');
-        // Compare before entering execute(), including its idempotency replay.
-        // This request's authenticated context is fixed; the input cannot replace it.
-        assertMcpAttachmentTransport(args.operation);
-        const result = pluginWriteResultSchema.parse(
-          await execute({ ...current.ctx, source: 'MCP_UI' }, args.operation, args.input),
-        );
-        return {
-          content: [{ type: 'text' as const, text: JSON.stringify(result) }],
-          structuredContent: result,
-          _meta: { 'acornary/trace': traceMetadata() },
-        };
-      } catch (error) {
-        const rejected = mcpFailure(error);
-        return {
-          isError: true,
-          content: [{ type: 'text' as const, text: JSON.stringify({ error: rejected }) }],
-          structuredContent: { error: rejected },
-          _meta: { 'acornary/trace': traceMetadata() },
-        };
-      }
-    },
-  );
+    );
+  }
   registerAppResource(
     server,
     'inventory',
@@ -273,6 +283,20 @@ export function registerInventoryApp(
           if (!current?.scopes.has('inventory:read'))
             throw new DomainError('FORBIDDEN', 'OAuth read scope is required.');
           const snapshot = await timed('business_ms', () => webSnapshotV2(current.ctx));
+          // Include only identifiers in the widget's private snapshot. This avoids
+          // polling the full policy via a second host tool on every refresh.
+          const pending_reviews = current.scopes.has('inventory:write')
+            ? (
+                await query(
+                  pool,
+                  `SELECT id,proposal->>'kind' AS kind FROM catalog_proposals
+             WHERE household_id=$1 AND actor_id=$2 AND (status='PENDING' OR
+               (status='APPROVED' AND consumed_by IS NULL AND proposal->>'kind'='intake_exception'))
+             ORDER BY created_at DESC LIMIT 30`,
+                  [current.ctx.household_id, current.ctx.actor_id],
+                )
+              ).rows
+            : [];
           if (trace) trace.outcome = 'SUCCESS';
           const summary = {
             household: snapshot.household.name,
@@ -287,7 +311,7 @@ export function registerInventoryApp(
               [pluginMetaKey]: {
                 version: 2,
                 protocol: 2,
-                snapshot,
+                snapshot: { ...snapshot, pending_reviews },
                 session: {
                   mode: cloud ? 'cloud' : 'local',
                   authenticated: true,

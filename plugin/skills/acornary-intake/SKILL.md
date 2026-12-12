@@ -1,19 +1,34 @@
 ---
 name: acornary-intake
-description: Record an explicitly requested purchase or batch of physical items in Acornary, including restocking, shared facts, per-piece differences, and permitted classification expansion. Use for daily intake, not catalog restructuring.
+description: 在松仓 Acornary 记录已购实物、语音入库、日常补货、照旧放置、逐包称重、恢复上次入库或管理个人补货习惯。适用于“再来两瓶”“老地方”“帮我记上”“刚才说错了”。区分查库存、计划购买和更正，避免重复新增。Use for Acornary restocking and intake.
 ---
 
-# Daily intake — workflow version 1
+# 日常入库
 
-Acornary maintains household inventory facts. Use the user's current authorized household and operator. Rules and candidates are live server data; this Skill contains no household taxonomy.
+先理解整句话，保留已经给出的信息。用用户的语言答复。用户不需要知道目录编号、参数或操作顺序。
 
-1. Understand the whole purchase. Collect explicit physical counts, known product identity, common location/dates, and per-piece differences. Omit unknown content quantity, dates, opening state and measurement accuracy. Do not interpret an unknown lifecycle as ACTIVE or infer contents from package capacity. Physical counts must be known. At most 100 items per task; agree on separate task boundaries before splitting.
-2. Call `get_intake_context` once for all names, known product IDs and location clues. Inspect full paths, confirmed rules and aliases, relevant template fields, dependency revisions and each search coverage marker. A truncated or nonzero-offset page cannot establish absence. Query additional relevant candidates only when necessary for a concrete decision.
-3. Reuse an explicitly identified existing SKU without asking to bootstrap unrelated rules. Names alone do not prove identity. Confirmed aliases and barcode matches can identify a product only when supplied facts do not conflict. Ask about actual ambiguity, differences, quantities or authorization together, not one optional field at a time.
-4. Prefer direct product placement where the current rule permits it. Expand only inside an authorized branch, depth and naming constraints. Explain the semantic fit in `classification_reason`; this is a reasoned judgment, not an assertion of certainty or a permission token. Location and per-piece weight do not identify SKU or category. Do not invent catch-all or synonymous categories.
-5. If the branch lacks a rule, a known conflict exists, or the intended extension is outside it, use the catalog governance workflow to propose the specific change. Distinguish a rule saved for future work from approval only for this exact batch. Wait for the user's card action. No `confirmed=true`, source label, confidence score, selection, or suggestion grants permission. Do not obtain or submit UI challenges through model tools. After confirmation, re-read changed rules and reconsider the batch; never force stale versions.
-6. Call `commit_intake` once with the entire task, current policy and relevant object revisions, one idempotency key, shared defaults and per-instance overrides. Use the seven existing templates: product, catalog, clothing and device for SKU; lifecycle, contents and container for physical items. Omitted instance fields inherit defaults; explicit null location means no location. Do not call separate category/SKU/item writes for an intake draft. Existing facts and authorized ordinary intake need no extra app confirmation.
-7. On timeout, retain the exact input/key. Use `get_intake_receipt` by operation ID or the current operator's key; if no result exists, retry the exact request. Never invent a fresh key for an unknown outcome. On revision/policy conflict, inspect the identified object and reconsider before submitting a new task. A failure means the whole intake transaction rolled back, not partial success.
-8. Briefly report the actual item count, product names, complete location paths and meaningful per-piece differences from the receipt. Offer full identifiers/history only when needed. Separate actual reused/new records and unresolved facts. Different purchases have distinct physical items even when they reuse one SKU.
+## 先判断有没有入库意图
 
-Never restructure, rename, merge, move historical categories or correct old inventory as a side effect of daily intake. If a historical conflict matters, describe it and propose a separate governance action. Semantic stability across wording, conversations and members needs real-host acceptance; passing structural checks alone does not prove it.
+- “还剩几瓶”只查库存。“准备买两瓶”“先算一下”不写库存。照片、推荐、选中对象和草稿本身不授权入库。
+- 在库存语境中，“买回来了，帮我记上”“照旧补两瓶”“再入两包”是本次新增授权。明确商品和实物件数后直接办理，不另问“确定入库吗”。若“再来”可能是上笔超时重试，先核对上笔回执。
+- “刚才说错了，是两瓶”先改未提交草稿。若已提交，用 get_intake_receipt 核对原件，指出要纠正的差异，走明确对象的纠错操作。禁止再补两瓶、自动作废或自动挑选同款核销。
+- “记住以后”“取消默认”才改变长期偏好。单说“这次”“按上次”“老地方”只影响本笔。
+
+## 一次弄清整批
+
+1. 用 get_connection_context 核对当前连接、账号、家庭、时区和权限。同一会话已核对且身份未变可复用。多连接优先用户指定，其次唯一匹配的 intake_home.preferred。若仍不唯一，合并问目标家庭和其他关键歧义。家庭或权限变化后丢弃旧选择、旧版本与候选。只读连接不提交。
+2. 一次 get_intake_context 提供整批商品名或简称、位置线索、条码、已知 ID。说“上次、照旧”时传 recall_previous=true。只说“平时那款”且没有商品线索时，names 留空并查上次建议。别把“老地方”作为真实位置名。候选和路径足够就停，截断或冲突时才翻页、查目录。需要完整模板再传 include_templates=true。
+3. 先按本次明确事实，再按有效个人简称和已确认别名。核对规格、品牌、型号和条码。个人 preferences 必须 valid 且与本次描述一致。suggestions_only 只作推荐。没有已确认位置却要求“老地方”时，问“放上次的厨房冷藏层吗？”没有要求位置且无偏好，可留空。旧位置失效或历史分散时不要替用户选择。
+4. 件数、商品身份、明确要求的位置或授权范围确有歧义时，一次问清，给最短可区分选项。如“这两瓶放冷藏，选 1 L 还是 250 mL？”未知余量、日期、开封、精度、状态不挡入库。不要要求重述整单。
+
+## 只提交一次
+
+- 整批都是已有商品，用 restock_items。每行 product.catalog_node_id，使用已确认偏好时带该行 preference_version。位置优先级为 instances[].parent_id、defaults.parent_id、已保存位置。显式 null 表示本次不放置。混合新旧商品时整批只用 commit_intake，把适用位置明确写进原请求，不传 preference_version。按当前最具体规则复用或扩展，越界按 acornary-catalog-governance。
+- 提供当前 policy_revision、引用对象及祖先的 expected_revisions 和本次唯一 idempotency_key。每件是独立实物，完全相同的一组用 count，逐件差异写 instances，共同事实用 defaults。最多 100 件，超出先约定拆分范围。
+- “梅花肉 4 包，425/495/245/520 g”是同款四件，每组 count=1，contents.remaining 各用对应的十进制字符串和 g。明确是重量但省略单位时才用已确认的 weight_unit。件数与重量数量不符时只问差异。固定包装规格归商品，实称重量归实物。标称 1 L 不自动填 1000 mL 余量，未说明不填 MEASURED。
+- “保质期到”用 USE_BY，“最佳食用期”用 BEST_BEFORE，“计划吃完”用 ESTIMATED。无依据不把购买日加保质期算成到期日。开封后天数与未开封保质期分开。不要顺带改历史目录或库存。
+- 用户明确要求保存时，set_intake_preference 的 alias 用用户的简称，target 包含明确的商品、位置或 null、可选重量单位及当前依赖版本。新建 expected_version=null，修改或删除先核对现有版本，删除 target=null。list_intake_preferences 供查看和管理。只在用户明确指定常用家庭时 set_intake_home。一次临时覆盖不写偏好。
+
+## 收尾和恢复
+
+成功按实际回执简报，例如“鲜奶 1 L × 2 已入库，厨房 / 冷藏层。手机可按本次入库打印 2 张。”分组说清逐包差异。无需逐个报 ID，不声称已经打印。超时保留原参数和原键，先 get_intake_receipt，仍未知只以原请求重试。IDEMPOTENCY_CONFLICT 找回原操作。明确冲突后重读、重新判断再用新键。权限不足核对连接，只有授权失效才引导重新连接。遵守宿主确认，不索取密钥或卡片凭证。

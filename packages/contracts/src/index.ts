@@ -329,6 +329,7 @@ export const schemas = {
   consume_item_content: z.strictObject({
     ...write,
     item_id: uuid,
+    opened_at: z.iso.datetime({ offset: true }).optional(),
     amount: measurement,
     accuracy: z.enum(['ESTIMATED', 'MEASURED']).optional(),
   }),
@@ -369,6 +370,7 @@ export const reads = new Set<Operation>([
   ...exportReads, 'query_stock',
   'query_references',
   ...(fileReads as Set<Operation>),
+  'list_intake_preferences',
   'get_intake_context',
   'get_intake_receipt',
   'get_catalog_policy',
@@ -382,6 +384,25 @@ export const reads = new Set<Operation>([
   'get_attribute_template',
   'get_history',
 ]);
+// Scope, mutability and potential harm are separate. New writes default to conservative.
+const additive = new Set<Operation>([
+  'restock_items',
+  'create_items',
+  'create_items_batch',
+  'add_note',
+  'add_deadline',
+  'propose_catalog_change',
+]);
+export function toolAnnotations(name: Operation) {
+  const statefulExport = name === 'begin_export' || name === 'cancel_export';
+  const readOnlyHint = reads.has(name) && !statefulExport;
+  return {
+    readOnlyHint,
+    destructiveHint: !readOnlyHint && !additive.has(name) && name !== 'begin_export',
+    idempotentHint: name !== 'begin_export',
+    openWorldHint: false,
+  };
+}
 export const descriptions: Record<Operation, string> = {
   ...exportDescriptions,
   query_references: '查询同家庭对象的反向引用。',
@@ -396,10 +417,18 @@ export const descriptions: Record<Operation, string> = {
   complete_deadline:
     '以明确完成日完成期限；周期从完成日推进，维护完成同时记录 service.last_service_on。',
   query_inventory_groups: '按 query_items 的完整匹配集合读取服务端商品分组与统计。',
+  list_intake_preferences:
+    '查看当前操作者在此家庭明确保存的补货简称、默认位置和重量单位。仅管理偏好时使用。',
+  set_intake_home:
+    '用户明确要求时，将当前连接的家庭设为本人常用或取消。只影响选择建议，不更换授权家庭。',
+  set_intake_preference:
+    '仅按明确要求保存本人在当前家庭的补货简称、商品和可选位置或重量单位。新建 expected_version=null，替换或删除提供原 version，删除 target=null。临时例外不保存。',
+  restock_items:
+    '日常补货首选。只为已有商品新增独立实物，不创建或改动目录。明确件数，多包一次提交。按已确认习惯时传对应行 preference_version，位置优先逐件、defaults、已保存位置，显式 null 表示不放置。成功直接使用回执。',
   get_intake_context:
-    '日常入库先批量查询整批名称、已知位置和明确 ID，获得当前规范、候选与版本。检索覆盖范围不等于语义上全库无匹配；截断时继续查询。',
+    '一次查询整批商品、简称、明确位置和已知 ID，返回个人约定、完整路径与依赖版本。只用匹配的有效偏好。说上次、照旧时传 recall_previous 查本人近期建议。仅需完整模板时传 include_templates。候选充分就停止，必要时翻页。',
   commit_intake:
-    '在用户已授权范围内一次原子入库整批物品，复用商品，必要分类和新商品一起提交。共同信息放 defaults，逐件差异放 instances；不猜数量、日期、精度，不夹带目录治理。成功回执即实际结果，超时保留原键与参数。',
+    '含新商品、新分类或已批准例外时一次提交整批。纯已有商品优先 restock_items。在用户已授权范围内原子入库，复用商品，必要分类和新商品一起提交。共同信息放 defaults，逐件差异放 instances；不猜数量、日期、精度，不夹带目录治理。成功回执即实际结果，超时保留原键与参数。',
   get_intake_receipt: '按操作 ID 或原幂等键读取已提交入库回执。未找到不代表可换键重试。',
   get_catalog_policy: '读取家庭当前已确认分类规范及版本。历史目录不自动等于规范。',
   propose_catalog_change:
@@ -408,7 +437,7 @@ export const descriptions: Record<Operation, string> = {
   get_connection_context:
     '读取当前连接的服务、账号/操作者、家庭、时区及权限；不能用参数切换身份。多连接时先辨认目标家庭。',
   create_items_batch:
-    '将 1–100 包不同规格的实物一次入库，每条一个独立 ID。每条 client_ref 必须唯一；尽量同时提供已知位置、重量和日期。整批成功或回滚；同键同参数重试返回原 ID。创建商品 SKU 不会新增库存。',
+    '兼容旧请求。日常补货用 restock_items。将 1–100 包不同规格的实物一次入库，每条一个独立 ID。每条 client_ref 必须唯一；尽量同时提供已知位置、重量和日期。整批成功或回滚；同键同参数重试返回原 ID。创建商品 SKU 不会新增库存。',
   update_items_lifecycle:
     '原子更新明确物品的生命周期；每条使用绑定版本的 set/unset；新绑定使用 lifecycle v2，全部 item_id 必须提供 expected_revisions，任一失败整批回滚。',
   upgrade_attributes:
@@ -426,7 +455,7 @@ export const descriptions: Record<Operation, string> = {
     '查询具体实例、位置路径、版本和库存统计；未知不等于 ACTIVE 或 AVAILABLE。多个候选必须请用户确认，不自动选取。',
   get_item: '读取明确 UUID 的物品、模板值、位置、文字笔记和版本。',
   create_items:
-    '创建 count 个不同 UUID 的实例；相同规格共用明确初始属性。请同时提供已知 parent_id、contents 重量及 lifecycle 日期，减少补写；不同规格用 create_items_batch。创建 SKU 不等于入库。',
+    '兼容旧请求。日常整批补货用 restock_items。此工具只给一个明确商品创建 count 件相同属性的实物。',
   update_item: '修改明确 UUID 的显示名。',
   move_item: '移动明确 UUID 的物品或容器，后代相对位置不变。',
   move_items: '将明确选择的物品原子地移至同一位置；全部版本必须匹配，任一失败则全部回滚。',
@@ -436,7 +465,7 @@ export const descriptions: Record<Operation, string> = {
     '开封用户明确指定的 UUID。多个候选必须先询问用户。opened_at 仅填写用户提供的已知时间。',
   consume_items: '整件消耗用户明确指定的 item_ids，不接受自动选取或 FEFO。',
   consume_item_content:
-    '从明确 UUID 扣减正数内容量。需要已知剩余量，不从 SKU 猜测。percent 是初始内容的百分点。',
+    '从明确 UUID 扣减正数内容量。仅用户明确同时开封并确认时间时提供 opened_at。需要已知剩余量，不从 SKU 猜测。percent 是初始内容的百分点。',
   correct_item: '带原因纠正明确 UUID 的属性或商品关联，可修复终结状态。',
   list_attribute_templates:
     '发现已登记模板的最新版本，可按对象、档案和能力筛选；已有绑定使用其固定版本。',
@@ -457,6 +486,8 @@ export const descriptions: Record<Operation, string> = {
 };
 
 export const creates = new Set<Operation>([
+  'set_intake_home',
+  'set_intake_preference',
   'create_attachment_upload',
   'create_catalog_node',
   'create_items',
@@ -498,6 +529,7 @@ export function parseCommand(name: Operation, raw: unknown): any {
     !creates.has(name) &&
     name !== 'propose_catalog_change' &&
     name !== 'commit_intake' &&
+    name !== 'restock_items' &&
     !fileOperations.has(name)
   ) {
     const ids: string[] = input.item_ids ??

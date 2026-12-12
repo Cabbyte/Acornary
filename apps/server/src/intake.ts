@@ -16,6 +16,7 @@ import {
   type CatalogRule,
 } from '../../../packages/contracts/src/intake.js';
 import {
+  terminal,
   canonical,
   getPath,
   requireFact,
@@ -25,6 +26,7 @@ import { query, transaction, type Client } from './db.js';
 import type { Context } from './service.js';
 
 export const intakeReads = new Set([
+  'list_intake_preferences',
   'get_intake_context',
   'get_intake_receipt',
   'get_catalog_policy',
@@ -162,7 +164,202 @@ function withPaths(rows: any[], ancestry: any[]) {
       })),
   }));
 }
+async function membership(c: Client, ctx: Context) {
+  return (
+    await query(
+      c,
+      `SELECT m.user_id,m.id, (h.membership_id IS NOT NULL) AS preferred
+    FROM household_members m LEFT JOIN intake_home h ON h.user_id=m.user_id AND h.membership_id=m.id
+    WHERE m.household_id=$1 AND m.actor_id=$2`,
+      [ctx.household_id, ctx.actor_id],
+    )
+  ).rows[0];
+}
+export async function intakeHome(c: Client, ctx: Context) {
+  const m = await membership(c, ctx);
+  return { available: !!m, preferred: !!m?.preferred };
+}
+function validTarget(rows: any[], pref: any) {
+  const sku = rows.find((a) => a.object.id === pref.catalog_node_id)?.object;
+  const place = rows.find((a) => a.object.id === pref.location_id)?.object;
+  return (
+    !!sku &&
+    sku.kind === 'SKU' &&
+    !sku.one_off &&
+    (!pref.location_id || !!(place && sets(place.attributes).container?.can_contain === true)) &&
+    rows.every(
+      ({ object: o }) =>
+        o.record_state === 'VALID' && !terminal.has(sets(o.attributes).lifecycle?.state),
+    )
+  );
+}
+const revisionsOf = (rows: any[]) =>
+  Object.fromEntries(rows.map((a) => [a.object.id, a.object.revision]));
+async function preferences(
+  c: Client,
+  ctx: Context,
+  filter?: { names?: string[]; catalog_node_ids?: string[]; versions?: string[] },
+) {
+  const rows = (
+    await query(
+      c,
+      `SELECT alias,version,catalog_node_id,location_id,weight_unit,dependencies FROM intake_preferences
+    WHERE household_id=$1 AND actor_id=$2 AND ($3::boolean OR alias=ANY($4::text[]) OR catalog_node_id=ANY($5::text[]) OR version=ANY($6::uuid[])) ORDER BY alias`,
+      [
+        ctx.household_id,
+        ctx.actor_id,
+        !filter,
+        filter?.names?.map(normalize) ?? [],
+        filter?.catalog_node_ids ?? [],
+        filter?.versions ?? [],
+      ],
+    )
+  ).rows;
+  if (!rows.length) return [];
+  const rules = (await policy(c, ctx)).rules as CatalogRule[];
+  const conflicts = (
+    await query(
+      c,
+      "SELECT id,acornary_normalize_name(name) AS alias FROM catalog_nodes WHERE household_id=$1 AND kind='SKU' AND record_state='VALID' AND NOT one_off AND acornary_normalize_name(name)=ANY($2::text[])",
+      [ctx.household_id, rows.map((r) => r.alias)],
+    )
+  ).rows;
+  const all = await dependencies(
+    c,
+    ctx,
+    rows.flatMap((r) => [r.catalog_node_id, r.location_id]),
+    {},
+    false,
+  );
+  return rows.map(({ dependencies: saved, ...pref }) => {
+    const relevant = all.filter(
+      (a) => a.origin === pref.catalog_node_id || a.origin === pref.location_id,
+    );
+    const conflict =
+      conflicts.some((n) => n.alias === pref.alias && n.id !== pref.catalog_node_id) ||
+      rules.some((r) =>
+        r.aliases.some(
+          (a) => normalize(a.name) === pref.alias && a.catalog_node_id !== pref.catalog_node_id,
+        ),
+      );
+    return {
+      ...pref,
+      valid:
+        !conflict &&
+        validTarget(relevant, pref) &&
+        canonical(saved) === canonical(revisionsOf(relevant)),
+    };
+  });
+}
+export async function saveRoutine(
+  c: Client,
+  ctx: Context,
+  name: Operation,
+  input: any,
+  operation_id: string,
+) {
+  const result = resultBase(operation_id);
+  if (name === 'set_intake_home') {
+    const m = await membership(c, ctx);
+    requireFact(m, 'NOT_FOUND', '此连接没有家庭成员身份。');
+    if (input.preferred)
+      await query(
+        c,
+        'INSERT INTO intake_home(user_id,membership_id) VALUES($1,$2) ON CONFLICT(user_id) DO UPDATE SET membership_id=excluded.membership_id',
+        [m.user_id, m.id],
+      );
+    else
+      await query(c, 'DELETE FROM intake_home WHERE user_id=$1 AND membership_id=$2', [
+        m.user_id,
+        m.id,
+      ]);
+    return {
+      ...result,
+      changed: input.preferred !== m.preferred,
+      preferred: input.preferred,
+      summary: input.preferred ? '已设为常用家庭' : '已取消此常用家庭',
+    };
+  }
+  const alias = normalize(input.alias);
+  const key = [ctx.household_id, ctx.actor_id, alias];
+  const existing = (
+    await query(
+      c,
+      'SELECT version FROM intake_preferences WHERE household_id=$1 AND actor_id=$2 AND alias=$3',
+      key,
+    )
+  ).rows[0];
+  requireFact(
+    (existing?.version ?? null) === input.expected_version,
+    'REVISION_CONFLICT',
+    '补货偏好已变化，请重新查看。',
+  );
+  const t = input.target;
+  if (!t) {
+    requireFact(existing, 'NOT_FOUND', '未找到这条偏好。');
+    await query(
+      c,
+      'DELETE FROM intake_preferences WHERE household_id=$1 AND actor_id=$2 AND alias=$3',
+      key,
+    );
+    return { ...result, changed: true, summary: '已移除本人的补货偏好。' };
+  }
+  const rows = await dependencies(c, ctx, [t.catalog_node_id, t.location_id], t.expected_revisions);
+  requireFact(validTarget(rows, t), 'INVALID_TRANSITION', '只能保存有效商品与可用容器。');
+  const rules = (await policy(c, ctx)).rules;
+  const conflict =
+    rules.some((r: CatalogRule) =>
+      r.aliases.some((a) => normalize(a.name) === alias && a.catalog_node_id !== t.catalog_node_id),
+    ) ||
+    (
+      await query(
+        c,
+        `SELECT 1 FROM catalog_nodes WHERE household_id=$1 AND kind='SKU' AND record_state='VALID' AND NOT one_off AND id<>$2 AND acornary_normalize_name(name)=$3 LIMIT 1`,
+        [ctx.household_id, t.catalog_node_id, alias],
+      )
+    ).rows.length;
+  requireFact(!conflict, 'AMBIGUOUS_PRODUCT', '简称与其他商品冲突，请使用更具体的简称。');
+  const version = randomUUID();
+  await query(
+    c,
+    `INSERT INTO intake_preferences(household_id,actor_id,alias,version,catalog_node_id,location_id,weight_unit,dependencies)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8::jsonb) ON CONFLICT(household_id,actor_id,alias) DO UPDATE SET
+    version=excluded.version,catalog_node_id=excluded.catalog_node_id,location_id=excluded.location_id,weight_unit=excluded.weight_unit,dependencies=excluded.dependencies,updated_at=now()`,
+    [
+      ...key,
+      version,
+      t.catalog_node_id,
+      t.location_id,
+      t.weight_unit ?? null,
+      JSON.stringify(revisionsOf(rows)),
+    ],
+  );
+  return { ...result, changed: true, alias, version, summary: '已保存本人在此家庭的补货偏好。' };
+}
+export async function resolveRestock(c: Client, ctx: Context, input: any) {
+  const versions = input.lines.map((l: any) => l.preference_version).filter(Boolean);
+  const prefs = versions.length ? await preferences(c, ctx, { versions }) : [];
+  return {
+    ...input,
+    lines: input.lines.map(({ preference_version, ...line }: any) => {
+      if (!preference_version) return line;
+      const pref = prefs.find((p) => p.version === preference_version);
+      requireFact(
+        pref?.valid && pref.catalog_node_id === line.product.catalog_node_id,
+        'REVISION_CONFLICT',
+        '偏好或关联对象发生变化，请重新核对。',
+      );
+      if (!pref.location_id || input.defaults?.parent_id !== undefined) return line;
+      return {
+        ...line,
+        instances: line.instances.map((item: any) => ({ parent_id: pref.location_id, ...item })),
+      };
+    }),
+  };
+}
 export async function readIntake(c: Client, ctx: Context, name: Operation, input: any) {
+  if (name === 'list_intake_preferences')
+    return { home: await intakeHome(c, ctx), preferences: await preferences(c, ctx) };
   if (name === 'get_intake_receipt') {
     const row = (
       await query(
@@ -200,9 +397,27 @@ export async function readIntake(c: Client, ctx: Context, name: Operation, input
         ? selected.rules.filter((r: CatalogRule) => r.branch_id === input.branch_id)
         : selected.rules,
       pending_proposals: pending,
+      ready_intakes: (
+        await query(
+          c,
+          "SELECT id,proposal,status,created_at FROM catalog_proposals WHERE household_id=$1 AND actor_id=$2 AND status='APPROVED' AND consumed_by IS NULL AND proposal->>'kind'='intake_exception' ORDER BY created_at DESC LIMIT 30",
+          [ctx.household_id, ctx.actor_id],
+        )
+      ).rows,
       workflow_version: 'intake/1',
     };
   }
+  const personal = await preferences(c, ctx, input);
+  const valid = personal.filter((r) => r.valid);
+  input = {
+    ...input,
+    catalog_node_ids: [
+      ...new Set([...input.catalog_node_ids, ...valid.map((r) => r.catalog_node_id)]),
+    ],
+    location_ids: [
+      ...new Set([...input.location_ids, ...valid.map((r) => r.location_id).filter(Boolean)]),
+    ],
+  };
   const aliases = p.rules
     .flatMap((r: CatalogRule) => r.aliases)
     .filter((a: any) =>
@@ -210,9 +425,44 @@ export async function readIntake(c: Client, ctx: Context, name: Operation, input
         normalize(a.name).includes(normalize(n)),
       ),
     );
-  const pattern = [...input.names, ...input.category_names].map(
+  // Common abbreviations only expand the search. A match is never an automatic alias.
+  const names = input.names.flatMap((n: string) =>
+    n.includes('鲜奶') ? [n, n.replace('鲜奶', '鲜牛奶')] : [n],
+  );
+  const pattern = [...names, ...input.category_names].map(
     (n: string) => '%' + normalize(n).replace(/[\\%_]/g, '\\$&') + '%',
   );
+  const history = input.recall_previous
+    ? (
+        await query(
+          c,
+          `WITH recent AS (SELECT created_at,result FROM operations WHERE household_id=$1 AND actor_id=$2 AND result ? 'receipt' ORDER BY created_at DESC LIMIT 20),
+    matches AS (SELECT recent.created_at,n.id AS catalog_node_id,n.name,container.id AS location_id
+      FROM recent CROSS JOIN LATERAL jsonb_array_elements(result->'receipt'->'items') i
+      JOIN catalog_nodes n ON n.household_id=$1 AND n.id=i->>'catalog_node_id' AND n.record_state='VALID' AND NOT n.one_off
+      LEFT JOIN items container ON container.household_id=$1 AND container.id=i->>'parent_id' AND container.record_state='VALID'
+      WHERE $3::boolean OR n.id=ANY($4::text[]) OR acornary_normalize_name(n.name) LIKE ANY($5::text[]))
+    SELECT DISTINCT catalog_node_id,name,location_id,created_at FROM matches WHERE created_at=(SELECT max(created_at) FROM matches)`,
+          [
+            ctx.household_id,
+            ctx.actor_id,
+            !input.names.length && !input.catalog_node_ids.length && !input.barcodes.length,
+            [...input.catalog_node_ids, ...aliases.map((a: any) => a.catalog_node_id)],
+            pattern,
+          ],
+        )
+      ).rows
+    : [];
+  if (history.length)
+    input = {
+      ...input,
+      catalog_node_ids: [
+        ...new Set([...input.catalog_node_ids, ...history.map((r) => r.catalog_node_id)]),
+      ],
+      location_ids: [
+        ...new Set([...input.location_ids, ...history.map((r) => r.location_id).filter(Boolean)]),
+      ],
+    };
   const locationPattern = input.location_names.map(
     (n: string) => '%' + normalize(n).replace(/[\\%_]/g, '\\$&') + '%',
   );
@@ -303,6 +553,22 @@ export async function readIntake(c: Client, ctx: Context, name: Operation, input
     workflow_version: 'intake/1',
     policy_revision: p.revision,
     rules: p.rules.filter((r: CatalogRule) => ids.has(r.branch_id)),
+    preferences: personal,
+    ...(input.recall_previous
+      ? {
+          suggestions_only: history.map((r) => ({
+            ...r,
+            location_id: lp.some(
+              (a) =>
+                a.object.id === r.location_id &&
+                sets(a.object.attributes).container?.can_contain &&
+                !terminal.has(sets(a.object.attributes).lifecycle?.state),
+            )
+              ? r.location_id
+              : null,
+          })),
+        }
+      : {}),
     referenced_catalog: withPaths(
       cp
         .filter((r) => r.depth === 0 && input.catalog_node_ids.includes(r.object.id))
@@ -320,9 +586,10 @@ export async function readIntake(c: Client, ctx: Context, name: Operation, input
     expected_revisions: Object.fromEntries(
       [...cp, ...lp].map((r) => [r.object.id, r.object.revision]),
     ),
-    templates: Object.keys(templates).map((id) =>
-      templateDefinition(id as TemplateId, latestTemplateVersion(id as TemplateId)),
-    ),
+    templates: Object.keys(templates).map((id) => {
+      const def = templateDefinition(id as TemplateId, latestTemplateVersion(id as TemplateId));
+      return input.include_templates ? def : { id, version: def.version, paths: def.paths };
+    }),
     unknowns:
       'Omit unknown values. Physical counts must be explicit. Semantic branch fit is a reasoned judgment, not a permission token.',
   };
@@ -738,6 +1005,7 @@ export async function commitIntake(
     );
   const result = resultBase(operation_id);
   const receipt: any = {
+    ...(input.approval_id ? { approval_id: input.approval_id } : {}),
     policy_revision: p.revision,
     reused_catalog: [],
     created_catalog: [],
@@ -1051,7 +1319,7 @@ export async function commitIntake(
   const rows = (
     await query(
       c,
-      'SELECT i.*,n.name AS catalog_name FROM items i JOIN catalog_nodes n ON n.household_id=i.household_id AND n.id=i.catalog_node_id WHERE i.household_id=$1 AND i.id=ANY($2::text[]) ORDER BY i.id',
+      'SELECT i.*,n.name AS catalog_name,n.attributes AS product_attributes FROM items i JOIN catalog_nodes n ON n.household_id=i.household_id AND n.id=i.catalog_node_id WHERE i.household_id=$1 AND i.id=ANY($2::text[]) ORDER BY array_position($2::text[],i.id)',
       [ctx.household_id, receipt.items],
     )
   ).rows;
@@ -1075,7 +1343,14 @@ export async function commitIntake(
       labels.set(row.id, row.name);
   for (const a of ancestry)
     a.object.name = a.object.display_name ?? labels.get(a.object.catalog_node_id);
-  receipt.items = withPaths(rows, ancestry);
+  receipt.items = withPaths(rows, ancestry).map(({ product_attributes, ...item }) => {
+    const product = sets(product_attributes).product;
+    return {
+      ...item,
+      brand: product?.brand ?? null,
+      specification: product?.specification ?? null,
+    };
+  });
   receipt.reused_catalog = [...new Set(receipt.reused_catalog)];
   result.changed = true;
   result.summary = `已入库 ${receipt.item_count} 件实物；新增 ${receipt.created_catalog.length} 个目录对象，复用 ${receipt.reused_catalog.length} 个。各件属性与完整位置见 receipt。`;
@@ -1103,6 +1378,9 @@ export function compactIntakeResult(result: any) {
     else
       groups.set(key, {
         product: item.catalog_name,
+        catalog_node_id: item.catalog_node_id,
+        specification: item.specification ?? null,
+        brand: item.brand ?? null,
         display_name: item.display_name,
         location,
         attributes,

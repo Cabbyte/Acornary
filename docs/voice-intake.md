@@ -2,11 +2,11 @@
 
 ## Agent 短流程
 
-1. `get_connection_context` 辨认服务地址、账号/操作者、家庭和权限；多个连接无法确定时先确认目标。
-2. 查询同款 SKU 与相关分类分支，按下述通用规则核对完整路径、复用目录，必要时补齐分类再创建商品。创建商品资料不会创建具体库存。
-3. 先收集包数、逐包规格、共同位置及已知日期；位置有多个候选时确认完整路径。未知状态、日期和数量精度留空。
-4. 相同属性多件用 `create_items`；不同规格用 `create_items_batch`。通过 `parent_id` 和 `initial_attributes` 同时写入位置、重量和日期，避免后补。
-5. 核对并报告商品完整分类路径，以及返回的条目、ID、重量、位置和日期；成功后使用 `after_revision`。首次同类失败停止未发送的依赖写入，已发出的请求逐个核对。
+1. 用 `get_connection_context` 核对当前账号和家庭。明确指定优先，再看本人已选择的常用家庭。相同授权上下文可复用。
+2. 区分新增、查询、计划和纠错。明确入库时一次 `get_intake_context` 查询整批。提供商品名、简称、位置线索或 ID。需要参考上次时带 `recall_previous=true`。
+3. 当次要求优先于本人在该家庭确认的偏好。历史只作建议。只问影响选择、件数与授权的关键差异。未知余量、日期、精度和开封留空。
+4. 已有商品整批用 `restock_items`，采用偏好时带该行 `preference_version`。含新增商品的整批用 `commit_intake`。共同事实放 defaults，逐件差异放 instances。仅越界或缺规则时走审批。
+5. 按回执简报实际品名、规格、数量、位置和差异，手机按本次入库打印。超时先用原键查 `get_intake_receipt`，保留全部原参数与原键。
 
 MCP 初始化指引的源码为 `packages/contracts/src/intake.ts`。工具指南无法取消宿主已经发出的请求，也不能保证所有宿主按建议编排。
 
@@ -24,11 +24,10 @@ MCP 初始化指引的源码为 `packages/contracts/src/intake.ts`。工具指�
 
 ### 执行顺序
 
-1. 用 `query_catalog_nodes` 查询同款 SKU 和相关分类分支。设置 `include_path=true` 读取 `path_ids`，必要时用 `get_catalog_node` 补读未知路径节点的名称和类型。使用 `catalog_subtree_id` 缩小到相关分支，沿返回的 `next_cursor` 继续查询，不能把首屏无匹配当成不存在；无需每次扫描整个家庭目录。
-2. 找到同款 SKU 则复用。如果其归类疑似错误，指出原路径和建议路径，不通过重建 SKU 解决，也不默默移动。整理已有节点需要用户授权；已获得整理授权时无需重复询问。
-3. 未找到同款时，先确定完整目标路径。在已授权创建商品的范围内逐层复用 GROUP，仅按需从父到子创建缺失分类，并使用实际返回的父节点 ID 创建 SKU。分类创建失败时停止依赖创建，不退回根目录继续写入；重试遵循下述幂等恢复规则。
-4. 创建后读取并核对完整分类路径，向用户报告；新增具体库存继续走入库流程。只创建商品时不能报告实物已入库。
-5. 已授权纠正分类时，读取原节点的当前 revision，用 `move_catalog_node` 携带 `expected_revisions` 移动原节点，保留 ID 和库存关联，随后核对目标路径。不自动重命名、合并或批量迁移既有目录。
+1. 先用整批候选和完整路径。仅在截断、有冲突或缺关键事实时，按 `next_cursor` 翻页或用 `query_catalog_nodes` 和 `get_catalog_node` 补查。
+2. 找到同款 SKU 就复用。缺少商品时选择最具体且规则允许的分支。按需把分类、商品、实物合在一次提交里。
+3. 位置属于实物，逐包重量不拆 SKU。相同简称与规格发生冲突时先集中核对。
+4. 独立纠正分类时使用对应的批准和当前版本，保留原 ID 与库存关联。
 
 ### 跨品类示例
 
@@ -56,7 +55,7 @@ MCP 初始化指引的源码为 `packages/contracts/src/intake.ts`。工具指�
 | 已有 SKU 归类错误 | 不重建；已获整理授权后用原 ID 和当前 revision 移动 |
 | 食品、衣物、电子产品 | 都遵循通用规则，示例路径不作为固定白名单 |
 
-部署服务并刷新连接平台工具缓存后，新指引才会在线上生效。本次仅调整提示词、工具描述和指南，不新增数据库分类约束，不自动整理现有数据。真实宿主的模型行为验收应在隔离家庭中执行；尚未执行的场景标为待验收，不用文案检查代替。
+部署服务并刷新连接平台工具缓存后，新指引才会在线上生效。真实宿主的模型行为验收应在隔离家庭中执行；尚未执行的场景标为待验收，不用文案检查代替。
 
 2026-10-11 本次分类指引验证记录：
 
@@ -87,12 +86,14 @@ MCP 初始化指引的源码为 `packages/contracts/src/intake.ts`。工具指�
 | REVISION_CONFLICT                          | 409         | REREAD_AND_REVIEW        | 重读并核对变化，原意图仍成立才用新键提交   |
 | ATTRIBUTE_VALIDATION_FAILED                | 400         | FIX_REQUEST              | 修正字段、模板版本或单位，以新键提交       |
 | IDEMPOTENCY_CONFLICT                       | 409         | RECOVER_ORIGINAL_REQUEST | 找回原请求及结果，不能换键绕过             |
-| UNAUTHORIZED / FORBIDDEN / SESSION_CHANGED | 401/403/409 | REAUTHORIZE              | 核对授权和连接                             |
+| UNAUTHORIZED | 401 | REAUTHORIZE | 重新授权 |
+| FORBIDDEN | 403 | CHECK_PERMISSIONS | 核对家庭和读写权限 |
+| SESSION_CHANGED | 409 | REREAD_AND_REVIEW | 刷新连接，重新核对上下文 |
 | 网络、超时或未知异常                       | 不固定      | RETRY_SAME_REQUEST       | 保留原键和原参数，不能假定未提交           |
 
 真正冲突会给出授权范围内的 `expected_revision/current_revision`，但不可直接替换版本强行覆盖。连接平台自己的外层 `INVALID_ARGUMENT` 不属于服务端错误合同，需要分别记录原始 MCP 响应和宿主展示。
 
-## 原子批量命令
+## 旧客户端兼容的原子批量命令
 
 `create_items_batch` 顶层接受 `idempotency_key`、可选 `occurred_at` 与 1–100 个 `items`。每条一个实物：唯一 `client_ref`、`catalog_node_id`、可选 `parent_id`（缺省为根位置）、`display_name` 和 `initial_attributes`。不接受每条 count；需要几包就列几条。
 

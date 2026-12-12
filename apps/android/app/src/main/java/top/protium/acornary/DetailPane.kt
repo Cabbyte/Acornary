@@ -39,7 +39,7 @@ internal fun DetailPane(state:TerminalState,model:TerminalViewModel,onPrint:((St
             Text("${item.quantity()} · ${lifecycleLabel(item)}",style=MaterialTheme.typography.titleMedium)
             if(state.selectedOffline) Text("缓存详情 · 联网核对后可操作",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.error)
             if(item.reminder.date!=null && item.reminder.date!=item.expiry_date) Text("提醒 ${item.reminder.date} · ${reminderBasis(item)}",style=MaterialTheme.typography.bodyMedium)
-            Text("到期 ${item.expiry_date ?: "未记录"}",style=MaterialTheme.typography.bodyMedium)
+            Text("${item.dateTitle()} ${item.expiry_date ?: "未记录"} · ${item.suffix()}",style=MaterialTheme.typography.bodyMedium)
             if(item.opened_at!=null) Text("${friendlyDate(item.opened_at,timezone)} 开封${item.after_opening_days?.let { " · 开封后 $it 天" } ?: ""}",style=MaterialTheme.typography.bodySmall)
             else item.after_opening_days?.let {Text("开封后保质期 $it 天",style=MaterialTheme.typography.bodySmall)}
             if(item.terminal) Text("此物品已结束，不能继续消耗或开封。",style=MaterialTheme.typography.bodySmall)
@@ -82,41 +82,52 @@ private fun ConsumptionPanel(item:StockItem,state:TerminalState,model:TerminalVi
     LaunchedEffect(item.id) {val prefix="${item.id}|";if(prefs.draft.startsWith(prefix)) amount=prefs.draft.removePrefix(prefix)}
     val enabled=state.online&&!state.busy&&state.pending.isEmpty()&&!state.selectedOffline
     val remaining=item.remaining
+    var openNow by remember(item.id,item.revision) {mutableStateOf(false)}
+    val partial=remaining!=null&&java.math.BigDecimal(remaining.value).signum()>0
+    val mayOpen=partial && item.opening_state=="SEALED" && item.canOpen
+    val after=if(partial && amount.isNotBlank()) runCatching {
+        val value=validateAmount(amount,remaining!!)
+        java.math.BigDecimal(remaining.value).subtract(java.math.BigDecimal(value)).stripTrailingZeros().toPlainString()
+    }.getOrNull() else null
+    val balance=if(after!=null) "${remaining!!.value} → $after ${remaining.unit}" else item.quantity()
     @Composable fun PartialSubmit(modifier:Modifier) {
         Button(onClick={
             val parsed=runCatching {validateAmount(amount,remaining!!)}
             if(parsed.isFailure) error=parsed.exceptionOrNull()?.message
-            else {model.command("consume_item_content",item,parsed.getOrThrow());model.preferences {it.copy(draft="")};dismiss()}
+            else {model.command("consume_item_content",item,parsed.getOrThrow(),mayOpen && openNow);model.preferences {it.copy(draft="")};dismiss()}
         },enabled=enabled&&amount.isNotBlank(),shape=MaterialTheme.shapes.small,
             contentPadding=PaddingValues(horizontal=8.dp),modifier=modifier.heightIn(min=48.dp)) {Text("扣减该数量",maxLines=1)}
     }
     @Composable fun WholeSubmit(modifier:Modifier) {
-        OutlinedButton(onClick={model.command("consume_items",item);dismiss()},enabled=enabled,shape=MaterialTheme.shapes.small,
+        OutlinedButton(onClick={model.command("consume_items",item);dismiss()},enabled=enabled&&(!partial||amount.isBlank()),shape=MaterialTheme.shapes.small,
             contentPadding=PaddingValues(horizontal=8.dp),modifier=modifier.heightIn(min=48.dp)) {Text("整件用完",maxLines=1)}
     }
-    val partial=remaining!=null&&java.math.BigDecimal(remaining.value).signum()>0
     androidx.compose.ui.window.Dialog(onDismissRequest=dismiss,
         properties=androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding(),contentAlignment=Alignment.Center) {
             val compact=maxHeight<132.dp
             Surface(Modifier.widthIn(max=740.dp).fillMaxWidth(.96f),shape=MaterialTheme.shapes.medium) {
                 Row(Modifier.padding(8.dp),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f).heightIn(max=if(compact)72.dp else 104.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+                    Column(Modifier.weight(1f).heightIn(max=if(compact)72.dp else 128.dp).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                         Row(verticalAlignment=Alignment.CenterVertically) {
-                            Text(item.name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(item.labelHint()+" · "+item.name,Modifier.weight(1f),style=MaterialTheme.typography.titleSmall,maxLines=if(compact)1 else 2,overflow=TextOverflow.Ellipsis)
                             IconButton(onClick=dismiss) {AcIcon(AcGlyph.CLOSE,"关闭消耗物品")}
                         }
-                        if(compact) Text("${item.quantity()} · ${item.location.substringAfterLast(" / ")}",style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                        if(compact) Text(balance,style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                         else {
                             Text(item.location,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
-                            Text("剩余 ${item.quantity()}",style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                            Text(if(remaining==null) "余量未记录" else "剩余 $balance",style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                     }
-                    Column(Modifier.weight(1f).heightIn(max=if(compact)72.dp else 104.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.weight(1f).heightIn(max=if(compact)72.dp else 128.dp).verticalScroll(rememberScrollState())) {
                         if(partial) {
                             OutlinedTextField(amount,{amount=it;error=null;model.interact();model.preferences {p->p.copy(draft="${item.id}|$it")}},
                                 label={Text("消耗量（${remaining!!.unit}）",maxLines=1)},singleLine=true,
                                 keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Decimal),isError=error!=null,modifier=Modifier.fillMaxWidth())
+                            if(mayOpen) Row(verticalAlignment=Alignment.CenterVertically) {
+                                Checkbox(checked=openNow,onCheckedChange={openNow=it},enabled=enabled)
+                                Text("扣减时同时记开封（现在）",style=MaterialTheme.typography.bodySmall)
+                            }
                             error?.let {Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall)}
                         } else Text("余量未知或为零，可确认整件用完。",style=MaterialTheme.typography.bodySmall)
                     }

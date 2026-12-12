@@ -23,6 +23,8 @@ export const backupRequiredTables = [
   'catalog_policy_versions',
   'catalog_proposals',
   'catalog_identity_keys',
+  'intake_preferences',
+  'intake_home',
   'date_facts',
   'household_sync_state',
   'sync_changes',

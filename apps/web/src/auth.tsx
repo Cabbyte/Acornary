@@ -14,7 +14,9 @@ export function AuthScreen() {
     'acornary-oauth:' +
     JSON.stringify(['client_id', 'state', 'code_challenge'].map((k) => params.get(k)));
   const [household, setHousehold] = useState(
-    sessionStorage.getItem(flowKey) ?? session.household_id ?? '',
+    session.households?.length === 1
+      ? session.households[0].household_id
+      : (sessionStorage.getItem(flowKey) ?? session.household_id ?? ''),
   );
   const started = useRef(false);
   const [error, setError] = useState('');
@@ -32,6 +34,17 @@ export function AuthScreen() {
     }
   }
   useEffect(() => {
+    if (
+      oauthQuery &&
+      choosing &&
+      session.households?.length === 1 &&
+      household &&
+      !started.current
+    ) {
+      started.current = true;
+      sessionStorage.setItem(flowKey, household);
+      void act('oauth2/continue', { postLogin: true });
+    }
     if (oauthQuery && !consent && !choosing && !started.current) {
       started.current = true;
       // The provider verifies the signed context and rechecks session, client,
@@ -83,16 +96,20 @@ export function AuthScreen() {
       <p>{session.email}</p>
       {consent && oauthQuery ? (
         <>
-          <FormField label="授权家庭">
-            <Select
-              value={household}
-              onChange={(e) => setHousehold(e)}
-              options={[
-                ...(session.households?.map((h) => ({ value: h.household_id, label: h.name })) ??
-                  []),
-              ]}
-            />
-          </FormField>
+          {session.households?.length === 1 ? (
+            <p>授权家庭 · {session.households[0].name}</p>
+          ) : (
+            <FormField label="授权家庭">
+              <Select
+                value={household}
+                onChange={(e) => setHousehold(e)}
+                options={[
+                  ...(session.households?.map((h) => ({ value: h.household_id, label: h.name })) ??
+                    []),
+                ]}
+              />
+            </FormField>
+          )}
           <p>以下客户端请求访问所选家庭的库存：</p>
           <code className="oauth-client">{params.get('client_id')}</code>
           <ul>

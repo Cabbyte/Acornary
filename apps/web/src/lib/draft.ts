@@ -10,6 +10,7 @@ export const draftSchema = z
     idempotencyKey: z.uuid().optional(),
     original: values,
     proposalId: z.uuid().optional(),
+    intakeException: z.boolean().optional(),
     revisions: z.record(z.string(), z.number().int().positive()),
     attempt: z
       .object({ operation: z.string(), payload: z.record(z.string(), z.unknown()) })

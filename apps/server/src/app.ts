@@ -6,6 +6,7 @@ import { debugRead } from './debug.js';
 import { deferredInput } from './mcp-input.js';
 import { newTrace, traces, traceMetadata, failure, timed, type Trace } from './telemetry.js';
 import { performance } from 'node:perf_hooks';
+import { toolAnnotations } from '../../../packages/contracts/src/index.js';
 import { intakeInstructions } from '../../../packages/contracts/src/intake.js';
 import { release, healthStatus } from './release.js';
 import { implementedFeatures } from '../../../packages/contracts/src/index.js';
@@ -48,7 +49,7 @@ import {
   pluginResource,
   registerInventoryApp,
 } from './plugin.js';
-import { pluginWriteTool } from '../../../packages/contracts/src/plugin.js';
+import { pluginRestockTool, pluginWriteTool } from '../../../packages/contracts/src/plugin.js';
 import { domainErrorStatus } from '../../../packages/contracts/src/errors.js';
 import { registerTerminal } from './terminal.js';
 export async function buildApp(
@@ -538,12 +539,7 @@ export async function buildApp(
               : {}),
           },
           inputSchema: deferredInput(schemas[name]),
-          annotations: {
-            readOnlyHint: reads.has(name),
-            destructiveHint: !reads.has(name),
-            idempotentHint: true,
-            openWorldHint: false,
-          },
+          annotations: toolAnnotations(name),
         },
         async (args: any) => {
           try {
@@ -565,7 +561,10 @@ export async function buildApp(
                 },
                 'MCP operation',
               );
-            const response = name === 'commit_intake' ? compactIntakeResult(result) : result;
+            const response =
+              name === 'commit_intake' || name === 'restock_items'
+                ? compactIntakeResult(result)
+                : result;
             return {
               content: [{ type: 'text' as const, text: JSON.stringify(response) }],
               structuredContent: response,
@@ -613,11 +612,13 @@ export async function buildApp(
               body?.method === 'tools/call'
                 ? (body.params?.name as
                     | Operation
+                    | typeof pluginRestockTool
                     | typeof pluginWriteTool
                     | typeof pluginReviewTool
                     | typeof pluginConfirmTool)
                 : undefined;
             const scope =
+              name === pluginRestockTool ||
               name === pluginWriteTool ||
               name === pluginReviewTool ||
               name === pluginConfirmTool ||

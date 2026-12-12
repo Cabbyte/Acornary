@@ -25,7 +25,7 @@ import java.util.Locale
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit) {
+fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit, onReset: () -> Unit = {}) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current
     val lifecycleState by lifecycle.lifecycle.currentStateAsState()
@@ -61,9 +61,13 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit) {
                     scaleType = PreviewView.ScaleType.FIT_CENTER
                 } }
                 DisposableEffect(lifecycle, preview, attempt) {
+                    var listening = true
+                    val currentAttempt = attempt
                     val capture = FrontScanner(context, lifecycle, preview, { currentAuto },
                         { ratio, maximum -> zoom = ratio; maxZoom = maximum },
-                        { raw ->
+                        scan@{ raw ->
+                            if (!listening || currentAttempt != attempt || result != null) return@scan
+                            listening = false
                             val id = ItemLink.parse(raw)
                             result = when {
                                 id != null -> "已识别物品，详情显示在右侧。"
@@ -71,9 +75,9 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit) {
                                 else -> "不是有效的松仓物品二维码。"
                             }
                             if (id != null) currentItem(id)
-                        }, { error = it })
+                        }, { if(listening) error = it })
                     session = capture; capture.start()
-                    onDispose { session = null; capture.close() }
+                    onDispose { listening=false; session = null; capture.close() }
                 }
                 Card(Modifier.weight(1f).fillMaxWidth()) {
                     AndroidView({ preview }, Modifier.fillMaxSize().pointerInput(Unit) {
@@ -92,7 +96,7 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit) {
                 }
             } else {
                 Text(error ?: result ?: "相机已暂停", style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = { error = null; result = null; attempt++ }) { Text("继续扫描") }
+                Button(onClick = { onReset(); error = null; result = null; attempt++ }) { Text("继续扫描") }
             }
         }
     }

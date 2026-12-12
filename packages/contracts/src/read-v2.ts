@@ -151,6 +151,7 @@ export interface SnapshotV2 {
   items: ItemRecordV2[];
   groups: ProductGroupV2[];
   cached_at: string;
+  pending_reviews?: Array<{ id: string; kind: string }>;
 }
 
 export interface ItemQueryV2 {

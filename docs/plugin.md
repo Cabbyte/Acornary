@@ -4,6 +4,15 @@
 
 插件与 Web 共用 `apps/web/src/workspace.tsx`、页面、表单及响应式工作台。相关源码已合入 `main` 并随 [v0.4.2](https://github.com/Cabbyte/Acornary/releases/tag/v0.4.2) 发布；当前生产版本见 `/health`，布局见 [工作台说明](./responsive-workbench.md)。2026-10-01 的逐轮本地测试保留在 [历史交接](./archive/plugin-handoff.md)。
 
+## 日常补货和确认
+
+- 先辨认连接，再用 `get_intake_context` 查整批。仅已有商品使用 `restock_items`。组件对应的 `apply_inventory_restock` 同样只接受此操作，带会话校验。两者均需写权限，声明可写、非破坏性、相同请求可安全重试。新增目录或消费授权仍走保守的提交入口。
+- `destructiveHint` 是工具行为提示。ChatGPT 是否要求批准由客户端决定。不要为减少弹窗扩大授权或把写入标成只读。
+- 当前账号在“设置 → 我的补货习惯”查看和管理简称、位置、重量单位与常用家庭。用户明确指定的本次事实优先。常用家庭只作选择提示，不更改令牌。
+- 组件私有快照携带本人待办的提案 ID 和类型，无需每轮刷新再查完整分类规范。卡片仅展示当前身份可审阅的内容。批准入库提交后以回执为准。
+- 401 才提示重连。403 核对读写权限，身份变化后清除旧选择、刷新家庭，原请求不跨上下文重放。
+- 先完成 026 迁移、授权、服务端和终端更新，再刷新宿主工具清单并导入对应 v2 技能。用隔离连接分别记录业务追问、宿主许可、卡片、重新授权次数。
+
 ## 入口与身份
 
 - Web 入口使用 Cookie 会话、同源 HTTP transport 和 Service Worker；`apps/web/src/plugin.tsx` 使用 memory history、MCP Apps 宿主桥和同一份 Workspace，不注册 Service Worker。

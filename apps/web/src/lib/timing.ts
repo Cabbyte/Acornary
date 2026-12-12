@@ -7,8 +7,9 @@ export const callTimingSummary = () => summarizeTimings(samples);
 export const callTimingSamples = () => samples.map((s) => ({ ...s }));
 export function beginCall(transport: CallTiming['transport'], tool: string, input?: any) {
   const started = performance.now();
-  const actual = tool === 'apply_inventory_command' ? (input?.operation ?? tool) : tool;
-  const args = tool === 'apply_inventory_command' ? input?.input : input;
+  const wrapped = tool === 'apply_inventory_command' || tool === 'apply_inventory_restock';
+  const actual = wrapped ? (input?.operation ?? tool) : tool;
+  const args = wrapped ? input?.input : input;
   const sample: CallTiming = {
     transport,
     tool: actual,

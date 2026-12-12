@@ -17,11 +17,18 @@ enum class LabelSize(val key: String, val title: String, val width: Int, val hei
     companion object { fun from(key: String) = entries.find { it.key == key } ?: SMALL }
 }
 
+fun StockItem.dateTitle() = when(expiry_kind) {
+    "ESTIMATED" -> "计划吃完"
+    "USE_BY" -> "保质期"
+    "BEST_BEFORE" -> "最佳食用期"
+    else -> "到期日期"
+}
+fun StockItem.suffix() = id.takeLast(6).lowercase(Locale.ROOT)
+fun StockItem.labelHint() = listOfNotNull(expiry_date?.let { dateTitle()+" "+it.takeLast(5).replace('-', '/') }, suffix()).joinToString(" · ")
+
 data class LabelContent(val name: String, val specification: String, val dateTitle: String, val date: String?, val suffix: String, val url: String) {
     companion object {
-        fun item(item: StockItem) = LabelContent(item.name, item.specification, when(item.expiry_kind) {
-            "ESTIMATED" -> "计划吃完"; "USE_BY" -> "保质期"; "BEST_BEFORE" -> "最佳食用期"; else -> "到期日期"
-        }, item.expiry_date, item.id.takeLast(6).lowercase(Locale.ROOT), ItemLink.encode(item.id))
+        fun item(item: StockItem) = LabelContent(item.name, item.specification, item.dateTitle(), item.expiry_date, item.suffix(), ItemLink.encode(item.id))
         fun test(size: LabelSize) = LabelContent("打印测试", size.title + " · 松仓", "测试日期", LocalDate.now().toString(), "TEST",
             "acornary:print-test:${size.key}:000000000000000000000000000")
     }

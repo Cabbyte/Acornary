@@ -1,20 +1,25 @@
 ---
 name: acornary-catalog-governance
-description: Propose and review Acornary household classification rules, exact one-time intake exceptions, or explicit catalog edits. Use when a branch needs confirmation, an expansion exceeds existing rules, or the user requests catalog governance.
+description: 松仓 Acornary 分类规则、超出规则的单次入库、独立目录变更及审批恢复。适用于“只允许这一次”“以后这一类都这样归”“改分类”。已有商品日常补货和个人简称优先使用 acornary-intake。Use for Acornary catalog governance.
 ---
 
-# Catalog governance — workflow version 1
+# 只核对需要授权的差异
 
-Read `get_catalog_policy` and relevant `get_intake_context` data in the current household. A historical directory is current state, never automatically a confirmed norm. Confirm only relevant branches on demand. Keep unknown facts unknown.
+复用当前连接下已取得的 get_intake_context。只有需要完整规范、历史版本、待审提案或恢复状态时补查 get_catalog_policy。已有商品正常补货不要求先建立规则。个人简称、常用位置、重量单位由 set_intake_preference 管理。选择和推荐本身不授权变更。
 
-Construct one concrete `propose_catalog_change` proposal:
+## 选对生效范围
 
-- **policy**: an existing branch, current policy revision and all dependent object/ancestor revisions; its meaning, boundaries, subdivision basis, naming guidance and enforceable naming limits; direct product permission; breadth/depth of allowed semantic extension; explicit aliases and their targets; product identity fields; separately marked historical exceptions; and the reason. Standard names are the referenced catalog names. Explain differences from the prior version and the affected scope. Do not create a huge catalog as a prerequisite.
-- **intake_exception**: the complete exact intake body and reason for this purchase only. New top-level groups require this explicit authorization (`parent_id: null`, named `new_groups`). Confirmation creates no category, SKU or physical items; the later whole batch commit does that atomically. Once authorized, use the returned approval ID with that exact body. Do not reuse it for another purchase.
-- **catalog_command**: the exact requested standalone create/rename/move or product identity attribute edit, its expected revisions and original idempotency key. Include the reason and user-visible effect. Standalone catalog operations are distinct from intake. The grant covers only that command. General merging and historical cleanup are outside this workflow.
+- 只为这批入库且缺少适用规则、需要越界或新增顶层分类时，propose_catalog_change 一次提交 intake_exception。提供完整、精确的 intake 与原因。新顶层使用 parent_id 为 null 和明确的 new_groups。保留整批件数、共同位置、逐件差异和所有依赖版本。向用户展示一次变更影响，避免要求再用聊天确认。
+- 只有明确要求以后沿用家庭规则时才提 policy。基于现有分支和当前 policy_revision、对象与祖先 expected_revisions，说明相对原规则的变化、适用边界、细分依据、是否允许直接挂商品、可新增深度、命名约束、正式别名、同款判定字段、历史例外和理由。规则只影响未来操作。不能顺带整理历史记录。
+- 用户明确要求独立新建、改名、移动、作废目录、改商品属性或纠正归属时才提 catalog_command，带原 operation、精确 input、原幂等键、对象版本和原因。保持原 ID 与历史关联。没有明确授权不合并或迁移旧目录。
+- GROUP 表达具体类型，SKU 表达商品。优先沿用最具体且有依据的路径，遵守同级划分原则。品牌与固定规格可区分商品，位置和逐包实测重量不作分类依据。不得自造兜底分类绕过限制。
 
-Present the proposal through the Acornary confirmation card. The card explicitly offers either **仅批准本次** or **保存为长期规则**, according to the selected proposal type. If the user wants the other scope, submit the appropriate concrete alternative before approval. Never change the proposal silently after review. UI review and confirmation are app-only and server-bound to current identity, household, content and dependent versions; model output must not request, disclose or relay the challenge.
+## 卡片与恢复
 
-After a policy confirmation, read its new revision before daily intake. After a one-time grant, submit the exact original intent with its approval ID. A consumed grant cannot authorize a different operation. A stale dependency must be re-read and the proposal reconsidered; never swap revision numbers to force it through. Retry unknown outcomes with the original idempotency key and exact payload; confirmation retries use the same displayed card challenge until it expires.
+通过松仓卡片显示具体提案，凭证由认证界面处理。不要请求、转述或代填 challenge，不将聊天文字当成已批准。内容、范围或依赖发生变化时重新核对。一次性批准不能改作另一笔。
 
-Report what was confirmed, whether it is long-term or only this operation, what was actually committed, and what remains. Saving a rule never means the catalog was migrated. Preserve original identities, attributes and history; no historical record is automatically moved, merged or corrected.
+- “仅本次批准并入库”由界面按批准内容提交。先用 get_intake_receipt 核对幂等键 intake:<提案 UUID> 或已返回的操作 ID。成功后简报规格、位置、件数、差异和手机打印入口，禁止重复提交。仅见已批准且未执行时，在原卡片“继续入库”。即使回执暂未找到也不另建一笔。
+- “保存为长期规则”只更新规则，重新读版本后再处理已授权的购买。
+- “仅批准本次”用于独立目录命令。批准后仅提交原命令和 approval_id。检查是否已由用户在界面完成，结果不明只用原参数与原键恢复。
+
+区分已提案、已批准、已入库。只有库存回执能证明入库完成。若连接或家庭变化，停止沿用旧提案。

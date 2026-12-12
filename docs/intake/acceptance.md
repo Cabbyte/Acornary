@@ -87,4 +87,4 @@
 
 ## 文件入口
 
-实现说明与接口：[README.md](README.md)。规范源文件：`plugin/skills/acornary-intake/SKILL.md`、`plugin/skills/acornary-catalog-governance/SKILL.md`。导入包：`output/intake-skills/acornary-intake-v1.zip`、`output/intake-skills/acornary-catalog-governance-v1.zip`。本地源码摘要：`output/intake-source-manifest.json`。
+实现说明与接口：[README.md](README.md)。规范源文件：`plugin/skills/acornary-intake/SKILL.md`、`plugin/skills/acornary-catalog-governance/SKILL.md`。导入包：`output/intake-skills/acornary-intake-v2.zip`、`output/intake-skills/acornary-catalog-governance-v2.zip`。本地源码摘要：`output/intake-source-manifest.json`。

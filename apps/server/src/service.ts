@@ -31,6 +31,9 @@ import {
   templateForCapabilities,
 } from './registry.js';
 import {
+  intakeHome,
+  saveRoutine,
+  resolveRestock,
   intakeReads,
   readIntake,
   proposeCatalogChange,
@@ -592,11 +595,27 @@ async function executeCommand(ctx: Context, name: Operation, raw: unknown): Prom
       let result: any;
       if (name === 'propose_catalog_change')
         result = await proposeCatalogChange(c, ctx, input, operation_id);
+      else if (name === 'set_intake_home' || name === 'set_intake_preference')
+        result = await saveRoutine(c, ctx, name, input, operation_id);
+      else if (name === 'restock_items')
+        result = await commitIntake(
+          c,
+          ctx,
+          await resolveRestock(c, ctx, input),
+          operation_id,
+          applyDomainCommand,
+        );
       else if (name === 'commit_intake')
         result = await commitIntake(c, ctx, input, operation_id, applyDomainCommand);
       else {
         await authorizeCatalogCommand(c, ctx, name, input, operation_id);
         result = await applyDomainCommand(c, ctx, name, input, operation_id);
+      }
+      if (name === 'create_items' || name === 'create_items_batch') {
+        // Legacy clients create physical items without a full governed intake receipt.
+        result.print_item_ids = result.affected_objects
+          .filter((o: any) => o.kind === 'ITEM' && o.before_revision === 0)
+          .map((o: any) => o.id);
       }
       await query(
         c,
@@ -1124,6 +1143,7 @@ async function read(c: Client, ctx: Context, name: Operation, input: any): Promi
     ).rows[0];
     return {
       ...ctx.connection,
+      intake_home: await intakeHome(c, ctx),
       ...(traces.getStore()?.server_origin
         ? { server_origin: traces.getStore()!.server_origin }
         : {}),
@@ -1695,6 +1715,18 @@ async function applyDomainCommand(
               'Known contents.remaining is required to subtract.',
               { required_paths: ['contents.remaining'], purpose: 'subtract content' },
             );
+            if (input.opened_at) {
+              const opening = obj.sets.lifecycle?.opening;
+              requireFact(
+                opening?.state === 'SEALED' && !opening.opened_at,
+                'INVALID_TRANSITION',
+                '只能同时开封明确未开封的物品。',
+              );
+              obj.sets.lifecycle = {
+                ...obj.sets.lifecycle,
+                opening: { state: 'OPENED', opened_at: input.opened_at },
+              };
+            }
             obj.sets.contents = subtract(
               obj.sets.contents.remaining,
               input.amount,

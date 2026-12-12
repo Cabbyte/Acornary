@@ -105,6 +105,33 @@ describe('Plugin recovery boundaries', () => {
   });
 });
 
+it('distinguishes expired sessions from missing permissions without another login', async () => {
+  const client = new PluginClient();
+  const expired = vi.fn(),
+    permission = vi.fn();
+  client.onExpired = expired;
+  client.onPermissionError = permission;
+  vi.spyOn(client.app, 'callServerTool')
+    .mockRejectedValueOnce(new Error('403 insufficient_scope'))
+    .mockResolvedValueOnce({
+      content: [],
+      isError: true,
+      structuredContent: { error: { code: 'FORBIDDEN' } },
+    })
+    .mockRejectedValueOnce(new Error('401 Unauthorized'));
+  for (let i = 0; i < 2; i++)
+    await expect(client.read('query_items', {})).rejects.toMatchObject({
+      code: 'FORBIDDEN',
+      status: 403,
+    });
+  expect(permission).toHaveBeenCalledTimes(2);
+  expect(expired).not.toHaveBeenCalled();
+  await expect(client.read('query_items', {})).rejects.toMatchObject({
+    code: 'UNAUTHORIZED',
+    status: 401,
+  });
+  expect(expired).toHaveBeenCalledOnce();
+});
 it.each(['success', 'authorization-error'])(
   'ignores a late %s even after the host switches back to the original identity',
   async (outcome) => {
@@ -151,7 +178,7 @@ it.each(['success', 'authorization-error'])(
     const rejected = expect(oldRead).rejects.toMatchObject({ name: 'AbortError' });
     for (const next of ['B', 'A']) {
       family = next;
-      await expect(client.snapshot()).rejects.toMatchObject({ code: 'UNAUTHORIZED' });
+      await expect(client.snapshot()).rejects.toMatchObject({ code: 'SESSION_CHANGED' });
       await client.snapshot(); // consume the new instance's initial snapshot
     }
     const select = vi.spyOn(client, 'select');

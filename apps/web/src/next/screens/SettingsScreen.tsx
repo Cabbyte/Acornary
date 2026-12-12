@@ -1,3 +1,4 @@
+import { IntakePreferences } from '../../features/settings/IntakePreferences';
 import { useState } from 'react';
 import { Link } from '@tanstack/react-router';
 import { useInventory } from '../../lib/inventory.js';
@@ -31,6 +32,7 @@ export function SettingsScreen() {
     <div className={styles.page}>
       <PageHeader title="设置" subtitle={`松仓 · ${data.household.name}`} />
 
+      <IntakePreferences key={session.cache_key} />
       {session.host === 'mcp' ? (
         <Section title="当前连接">
           <p className={styles.hint}>

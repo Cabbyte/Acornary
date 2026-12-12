@@ -22,6 +22,7 @@ const bridge = () =>
     }
   ).openai;
 function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
+  const [warning, warn] = useState('');
   const [expired, setExpired] = useState(false);
   const [client] = useState(
     () =>
@@ -61,6 +62,7 @@ function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
       }, 150);
     };
     connection.onInvalidate = refresh;
+    connection.onPermissionError = warn;
     connection.onExpired = () => setExpired(true);
     const interval = setInterval(refresh, 5000);
     window.addEventListener('focus', refresh);
@@ -71,6 +73,7 @@ function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
       connection.onInvalidate = () => {};
+      connection.onPermissionError = () => {};
       connection.onExpired = () => {};
       void client.cancelQueries();
       client.clear();
@@ -97,6 +100,19 @@ function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
           </main>
         ) : (
           <>
+            {warning && (
+              <Notice danger>
+                {warning}
+                <Button
+                  onClick={() => {
+                    warn('');
+                    connection.onInvalidate();
+                  }}
+                >
+                  刷新连接
+                </Button>
+              </Notice>
+            )}
             {!envelope.session.can_write && <Notice>当前连接只有读取权限。</Notice>}
             <RouterProvider router={router} />
           </>

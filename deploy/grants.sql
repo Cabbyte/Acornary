@@ -25,3 +25,4 @@ GRANT INSERT,UPDATE,DELETE ON household_members,household_invitations,passkey,au
 GRANT INSERT ON catalog_policy_versions TO acornary_app;
 GRANT INSERT,UPDATE ON catalog_proposals TO acornary_app;
 GRANT INSERT,UPDATE,DELETE ON catalog_identity_keys TO acornary_app;
+GRANT INSERT,UPDATE,DELETE ON intake_preferences,intake_home TO acornary_app;

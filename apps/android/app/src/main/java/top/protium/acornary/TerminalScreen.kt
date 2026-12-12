@@ -82,6 +82,8 @@ internal fun TerminalWorkspace(state:TerminalState,model:TerminalViewModel,activ
     val detailScroll = remember(state.selected?.id) { androidx.compose.foundation.ScrollState(0) }
     var printerSettings by remember { mutableStateOf(false) }
     var filters by remember { mutableStateOf(false) }
+    var scannedId by remember(state.session?.scope) { mutableStateOf<String?>(null) }
+    fun resetScanner() { scannedId=null; model.repo.clearSelection() }
     var scanning by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf(false) }
     var inputAwake by remember { mutableStateOf(false) }
@@ -102,7 +104,7 @@ internal fun TerminalWorkspace(state:TerminalState,model:TerminalViewModel,activ
     }
     LaunchedEffect(state.message) { state.message?.let { snackbar.showSnackbar(it); model.repo.message(null) } }
     LaunchedEffect(browse.filter, browse.days, browse.query, browse.location, browse.opening) { inventoryScroll.scrollToItem(0) }
-    fun navigate(index: Int) { model.printJournal.leave { model.page.value = index; if (index == 2) model.settingsPage.value = "root" } }
+    fun navigate(index: Int) { model.printJournal.leave { if(index==1||page==1) resetScanner(); model.page.value = index; if (index == 2) model.settingsPage.value = "root" } }
     fun login(switch: Boolean = false) { scope.launch {
         try { if (switch) model.repo.logout(); model.repo.auth.begin(activity, switch) }
         catch (_: Exception) { model.repo.message("无法打开登录页面，请检查网络及浏览器。") }
@@ -127,7 +129,7 @@ internal fun TerminalWorkspace(state:TerminalState,model:TerminalViewModel,activ
                     BatchPrintPane(review, model) { printerSettings = true }
                 } else {
                     if (page != 2) BrowseToolbar(page, state, browse, model, { filters = true }, {
-                        model.printJournal.open(visible, LabelSize.from(prefs.labelSize), prefs.printDensity)
+                        model.printJournal.open(visible, LabelSize.from(prefs.labelSize), prefs.printDensity, selection=emptySet())
                     })
                     if (state.authExpired) StatusLine("授权已失效") { TextButton(onClick = { login() }) { Text("重新登录") } }
                     else if (state.session != null && !state.online) StatusLine("离线，显示上次缓存")
@@ -153,11 +155,15 @@ internal fun TerminalWorkspace(state:TerminalState,model:TerminalViewModel,activ
                             val left = (maxWidth * .4f).coerceIn(224.dp,320.dp).coerceAtMost(maxWidth - 297.dp)
                             Row(Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                                 Box(Modifier.width(left).fillMaxHeight()) {
-                                    if (page == 1) CameraPane({ model.select(it) }, { scanning = it })
+                                    if (page == 1) CameraPane({ scannedId=it; model.select(it) }, { scanning = it; if(it) resetScanner() }, ::resetScanner)
                                     else InventoryList(visible,state,browse,model,inventoryScroll)
                                 }
                                 VerticalDivider()
-                                Box(Modifier.weight(1f).fillMaxHeight()) { DetailPane(state,model,::printItem,detailScroll) { editing = it } }
+                                Box(Modifier.weight(1f).fillMaxHeight()) {
+                                    if(page==1 && (scannedId==null || scannedId!=state.selected?.id))
+                                        Text(if(scannedId==null) "请扫描下一件" else "正在核对物品，如未找到请继续扫描",Modifier.align(Alignment.Center))
+                                    else DetailPane(state,model,::printItem,detailScroll) { editing = it }
+                                }
                             }
                         }
                     }
@@ -227,7 +233,48 @@ private fun BrowseToolbar(page:Int,state:TerminalState,browse:BrowseState,model:
 @Composable
 private fun InventoryList(items:List<StockItem>,state:TerminalState,browse:BrowseState,model:TerminalViewModel,scroll:androidx.compose.foundation.lazy.LazyListState) {
     val timezone=state.session!!.household.timezone
+    val prefs by model.prefs.collectAsStateWithLifecycle()
+    val size=LabelSize.from(prefs.labelSize)
+    val printed by produceState<Set<String>?>(null,state.session.scope,state.snapshot?.synced_at,size) {
+        value=runCatching { model.printJournal.printedFingerprints(state.session.scope) }.getOrNull()
+    }
+    val batches=remember(state.snapshot) {state.snapshot?.printableBatches().orEmpty()}
+    var history by remember {mutableStateOf(false)}
+    var batchId by remember(batches.firstOrNull()?.first?.operation_id) {mutableStateOf<String?>(null)}
+    val latest=batches.find {it.first.operation_id==batchId} ?: batches.firstOrNull()
+    fun alreadyPrinted(item:StockItem)=printed?.let {it.isNotEmpty() && printFingerprint(item,size) in it}==true
     Column(Modifier.fillMaxSize()) {
+        if(latest!=null && browse.filter==InventoryFilter.RECENT && !browse.searching && browse.query.isBlank() && browse.location==null && browse.opening==0) {
+            val (receipt,itemsInBatch)=latest
+            val done=itemsInBatch.count(::alreadyPrinted)
+            val left=itemsInBatch.size-done
+            FilledTonalButton(
+                onClick={model.printJournal.open(itemsInBatch,size,prefs.printDensity)},
+                enabled=!state.busy, shape=MaterialTheme.shapes.small,
+                contentPadding=PaddingValues(horizontal=8.dp,vertical=6.dp),modifier=Modifier.fillMaxWidth().heightIn(min=56.dp)
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("${itemsInBatch.first().name}${if(itemsInBatch.map {it.name}.distinct().size>1) "等" else ""} · ${itemsInBatch.size} 件",
+                        style=MaterialTheme.typography.titleSmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+                    Text(if(printed==null) "查看本次入库" else if(done==0) "查看并打印 $left 张" else if(left==0) "本机已打完 · 查看或补打" else "本机已打 $done · 继续打印 $left 张",
+                        style=MaterialTheme.typography.bodySmall)
+                }
+                AcIcon(AcGlyph.PRINT)
+            }
+            Box {
+                if(batches.size==1) Text("入库 · "+friendlyDate(receipt.created_at,timezone),style=MaterialTheme.typography.bodySmall,modifier=Modifier.padding(top=4.dp))
+                else TextButton(onClick={history=true},contentPadding=PaddingValues(0.dp)) {
+                    Text("入库 · "+friendlyDate(receipt.created_at,timezone),style=MaterialTheme.typography.bodySmall)
+                    if(batches.size>1) AcIcon(AcGlyph.DOWN,"切换入库批次")
+                }
+                DropdownMenu(expanded=history,onDismissRequest={history=false}) {
+                    batches.forEach { (entry,group) ->
+                        DropdownMenuItem(text={Text(friendlyDate(entry.created_at,timezone)+" · "+group.first().name+" "+group.size+" 件 · "+entry.operation_id.takeLast(6))},
+                            onClick={batchId=entry.operation_id;history=false})
+                    }
+                }
+            }
+        }
         val qualifier=when(browse.filter) {InventoryFilter.RECENT->"${if(browse.days==1) "今天" else "近 ${browse.days} 天"} · ${items.size} 件";InventoryFilter.URGENT->"未来 7 天及已过提醒日 · ${items.size} 件";else->"${items.size} 件"}
         Text(qualifier,style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,modifier=Modifier.padding(vertical=4.dp))
         if(items.isEmpty()) {
@@ -245,6 +292,7 @@ private fun InventoryList(items:List<StockItem>,state:TerminalState,browse:Brows
                     Row(Modifier.heightIn(min=60.dp).padding(horizontal=8.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(2.dp)) {
                             Text(item.name,style=MaterialTheme.typography.titleSmall,maxLines=2,overflow=TextOverflow.Ellipsis)
+                            if(!item.is_container) Text(item.labelHint()+if(alreadyPrinted(item)) " · 已打" else "",style=MaterialTheme.typography.labelSmall)
                             Text(if(item.is_container) "查看位置" else "${item.quantity()} · ${item.location.substringAfterLast(" / ")}",style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant,maxLines=1,overflow=TextOverflow.Ellipsis)
                         }
                         Text(when(browse.filter) {InventoryFilter.RECENT->recentLabel(item,timezone);InventoryFilter.URGENT->item.reminder.date?.removePrefix("${java.time.LocalDate.now().year}-") ?: "未记录";else->lifecycleLabel(item)},

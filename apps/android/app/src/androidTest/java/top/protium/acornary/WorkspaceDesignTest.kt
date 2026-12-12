@@ -31,9 +31,9 @@ class WorkspaceDesignTest {
  @After fun restoreInputDraft()=runBlocking {
   InstrumentationRegistry.getInstrumentation().targetContext.terminal.preferences.update {it.copy(draft=originalDraft)}
  }
- private val item=StockItem("item_11111111-1111-4111-8111-000000000001","原味鲜奶",1,location="厨房 / 冰箱 / 冷藏",remaining=Amount("500","mL"),specification="500 mL / 盒",expiry_date="2026-11-15",label_updated_at=Instant.now().toString())
+ private val item=StockItem("item_11111111-1111-4111-8111-000000000001","原味鲜奶",1,location="厨房 / 冰箱 / 冷藏",remaining=Amount("500","mL"),specification="500 mL / 盒",opening_state="SEALED",expiry_kind="USE_BY",expiry_date="2026-11-15",label_updated_at=Instant.now().toString())
  private val household=Household("fixture","布局测试家庭","Asia/Shanghai")
- private val fixture=TerminalState(loading=false,online=true,session=SessionContext(Account("fixture","测试"),household),snapshot=StockSnapshot(household=household,synced_at=Instant.now().toString(),items=listOf(item,item.copy(id="item_11111111-1111-4111-8111-000000000002",name="长名称测试：家庭常备低糖酸奶原味大包装"))),selected=item)
+ private val fixture=TerminalState(loading=false,online=true,session=SessionContext(Account("fixture","测试"),household),snapshot=StockSnapshot(household=household,synced_at=Instant.now().toString(),intake_batches=listOf(IntakeBatch("operation_fixture",Instant.now().toString(),listOf(item.id,"item_11111111-1111-4111-8111-000000000002"))),items=listOf(item,item.copy(id="item_11111111-1111-4111-8111-000000000002",name="长名称测试：家庭常备低糖酸奶原味大包装"))),selected=item)
  private fun model()=TerminalViewModel(InstrumentationRegistry.getInstrumentation().targetContext.applicationContext as Application)
  private fun screenshot(name:String) {
   compose.waitForIdle()
@@ -88,12 +88,23 @@ class WorkspaceDesignTest {
   compose.waitForIdle()
   compose.onNodeWithText("整件用完",useUnmergedTree=true).assertIsDisplayed()
   compose.onNodeWithText("扣减该数量",useUnmergedTree=true).assertIsDisplayed()
+  compose.onNode(hasText("整件用完") and hasClickAction()).assertIsNotEnabled()
+  compose.onNodeWithText("500 → 450 mL",substring=true,useUnmergedTree=true).assertExists()
   val minimum=with(compose.density) {48.dp.toPx()}
   for(label in listOf("整件用完","扣减该数量")) {
    val bounds=compose.onNode(hasText(label) and hasClickAction()).fetchSemanticsNode().boundsInRoot
    org.junit.Assert.assertTrue("$label 必须保留完整触控高度",bounds.height>=minimum-1)
   }
   screenshot("consumption-keyboard-130")
+ }
+ @Test fun batchEntryAndScannerResetDoNotRetainThePreviousActions() {
+  workspace()
+  compose.onNodeWithText("查看并打印 2 张",useUnmergedTree=true).assertIsDisplayed()
+  screenshot("intake-receipt")
+  compose.onNodeWithText("扫码").performClick()
+  compose.onNodeWithText("请扫描下一件").assertIsDisplayed()
+  compose.onNodeWithText("消耗").assertDoesNotExist()
+  compose.onNodeWithText("开封").assertDoesNotExist()
  }
  @Test fun searchReplacesToolbarRatherThanAddingAnotherRow() {
   workspace()

@@ -60,6 +60,37 @@ class PrintJournalTest {
   f.journal.open(f.source.values.toList(),LabelSize.SMALL,2)
   until {f.journal.state.value?.preparing==false}
  }
+ @Test fun genericListStartsEmptyAndResizingPreservesOnlyTheChosenLabel()=fixture {f->
+  val items=f.source.values.toList()
+  f.journal.open(items,LabelSize.SMALL,2,selection=emptySet())
+  until {f.journal.state.value?.preparing==false}
+  assertTrue(f.journal.state.value!!.selected.isEmpty())
+  f.journal.toggle(items.first().id)
+  f.journal.configure(LabelSize.LARGE,3)
+  until {f.journal.state.value?.preparing==false}
+  val review=f.journal.state.value!!
+  assertEquals(setOf(items.first().id),review.selected)
+  assertEquals(printFingerprint(items.first(),LabelSize.LARGE),review.preview(items.last().id)!!.fingerprint)
+  assertEquals(3,review.density)
+  assertFalse(f.link.commands.contains(0x01))
+ }
+ @Test fun threeOutOfFourteenOnlyTwoLeftAfterPrintingOne()=fixture {f->
+  val items=f.source.values.toList()
+  val batch=IntakeBatch("order","now",items.map {it.id})
+  val snapshot=StockSnapshot(household=Household("h","Home","Asia/Shanghai"),synced_at="now",
+    items=items+(1..11).map {items.first().copy(id="other-$it")},intake_batches=listOf(batch))
+  val exact=snapshot.printableBatches().single().second
+  f.journal.open(exact,LabelSize.SMALL,2)
+  until {f.journal.state.value?.preparing==false}
+  assertEquals(3,f.journal.state.value!!.selected.size)
+  exact.drop(1).forEach {f.journal.toggle(it.id)}
+  assertEquals(exact.first(),f.journal.state.value!!.preview(exact[1].id)!!.item)
+  f.journal.start();until {f.journal.state.value?.id!=null&&!f.journal.state.value!!.busy&&!f.owner.state.value.busy}
+  f.journal.open(exact,LabelSize.SMALL,2)
+  until {f.journal.state.value?.preparing==false}
+  assertEquals(exact.drop(1).map {it.id}.toSet(),f.journal.state.value!!.selected)
+  assertEquals(1,f.link.commands.count {it==0x01})
+ }
  @Test fun completedReceiptsExcludeUnchangedLabelsButIncludeEditedLabel()=fixture {f->
   prepare(f);assertEquals(3,f.journal.state.value!!.selected.size)
   f.journal.start();until {f.journal.state.value?.id!=null&&f.journal.state.value?.busy==false&&!f.owner.state.value.busy}

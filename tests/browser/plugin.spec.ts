@@ -825,10 +825,10 @@ test('Ant Design policy card confirms only the rule and intake keeps a new produ
     return { branch, id: result.structuredContent.proposal_id };
   }, branchName);
   await restoreRoute(page, '/items');
-  await expect(view(page).getByText('分类变更确认', { exact: true })).toBeVisible();
+  await expect(view(page).getByText('长期分类规则', { exact: true })).toBeVisible();
   await expect(view(page).getByText('本次验收的食品', { exact: true })).toBeVisible();
   await view(page).getByRole('button', { name: '保存为长期规则', exact: true }).click();
-  await expect(view(page).getByText('分类变更确认', { exact: true })).toHaveCount(0);
+  await expect(view(page).getByText('长期分类规则', { exact: true })).toHaveCount(0);
   const productName = '原子新商品 ' + f.sku.slice(-6);
   await restoreRoute(page, '/items?dialog=intake');
   await view(page).getByRole('button', { name: '创建新商品', exact: true }).click();
@@ -942,4 +942,150 @@ test('v2 note editing fetches the full body and writes a target after remount', 
     note.id,
   );
   expect(saved.body).toBe(body + '已修改');
+});
+
+test('personal restock defaults are visible, reversible and scoped to this widget account', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  await restoreRoute(page, '/settings');
+  const ui = view(page);
+  await ui.getByRole('button', { name: '新增补货习惯' }).click();
+  const alias = '老地方' + f.sku.slice(-6);
+  await ui.getByLabel('补货简称').fill(alias);
+  await ui.getByRole('combobox', { name: '常用商品', exact: true }).fill(f.name);
+  await ui.getByRole('option', { name: f.name, exact: true }).click();
+  await ui.getByRole('combobox', { name: '常用位置', exact: true }).fill(f.name);
+  await ui.getByRole('option', { name: f.name + '书房', exact: true }).click();
+  await ui.getByRole('button', { name: '保存偏好' }).click();
+  await expect(ui.getByText('已保存个人偏好')).toBeVisible();
+  const prefs = () =>
+    page.evaluate(
+      async (alias) =>
+        (await (window as any).host.call('get_intake_context', { names: [alias] }))
+          .structuredContent.preferences,
+      alias,
+    );
+  expect(await prefs()).toMatchObject([
+    { alias, valid: true, location_id: f.place, catalog_node_id: f.sku },
+  ]);
+  await page.screenshot({ path: 'output/fix-verification/personal-settings.png' });
+  await ui
+    .getByText(alias, { exact: true })
+    .locator('..')
+    .getByRole('button', { name: '移除偏好' })
+    .click();
+  await expect.poll(prefs).toEqual([]);
+});
+test('one-time approval shows individual quantities and submits one exact batch', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  const id = await page.evaluate(async (f) => {
+    const h = (window as any).host;
+    const c = (
+      await h.call('get_intake_context', { catalog_node_ids: [f.sku], location_ids: [f.place] })
+    ).structuredContent;
+    const proposal = {
+      kind: 'intake_exception',
+      reason: '本次核对 ' + f.name,
+      intake: {
+        policy_revision: c.policy_revision,
+        expected_revisions: c.expected_revisions,
+        defaults: { parent_id: f.place },
+        lines: [
+          {
+            product: { catalog_node_id: f.sku },
+            instances: ['200', '300'].map((value, index) => ({
+              count: 1,
+              initial_attributes: [
+                {
+                  template_id: 'lifecycle',
+                  template_version: 2,
+                  values: {
+                    expiry: {
+                      date: '2026-12-' + (16 + 2 * index),
+                      date_kind: index ? 'ESTIMATED' : 'USE_BY',
+                    },
+                  },
+                },
+                {
+                  template_id: 'contents',
+                  template_version: 1,
+                  values: { remaining: { value, unit: 'mL' } },
+                },
+              ],
+            })),
+          },
+        ],
+      },
+    };
+    return (
+      await h.call('propose_catalog_change', { idempotency_key: crypto.randomUUID(), proposal })
+    ).structuredContent.proposal_id;
+  }, f);
+  expect(id).toBeTruthy();
+  await restoreRoute(page, '/');
+  const ui = view(page);
+  await expect(ui.getByText(/每件 200 mL/).last()).toBeVisible();
+  await expect(ui.getByText(/每件 300 mL/).last()).toBeVisible();
+  await expect(ui.getByText(/保质期 2026-12-16/).last()).toBeVisible();
+  await expect(ui.getByText(/计划吃完 2026-12-18/).last()).toBeVisible();
+  await page.screenshot({ path: 'output/fix-verification/approval-card.png' });
+  await page.evaluate(() => {
+    (window as any).host.loseWrite = true;
+  });
+  await ui.getByRole('button', { name: '仅本次批准并入库 2 件' }).last().click();
+  await expect(ui.getByText('已入库 2 件，手机可按本次入库打印。')).toBeVisible();
+  expect(
+    await page.evaluate(() =>
+      (window as any).host.calls.some((c: any) => c.name === 'get_catalog_policy'),
+    ),
+  ).toBe(false);
+  const receipt = await page.evaluate(
+    async (id) =>
+      (await (window as any).host.call('get_intake_receipt', { idempotency_key: 'intake:' + id }))
+        .structuredContent.receipt,
+    id,
+  );
+  expect(receipt.items.map((item: any) => item.parent_id)).toEqual([f.place, f.place]);
+  expect(
+    (await writes(page)).filter((r: any) => r.arguments.operation === 'commit_intake'),
+  ).toHaveLength(1);
+});
+test('new product with no applicable rule can be approved and stocked directly from the form', async ({
+  page,
+}) => {
+  const f = await fixture(page);
+  const branchName = '本次食品 ' + f.sku.slice(-6);
+  await page.evaluate(async (name) => {
+    await (window as any).host.fixtureCatalog({
+      kind: 'GROUP',
+      name,
+      idempotency_key: crypto.randomUUID(),
+    });
+  }, branchName);
+  await restoreRoute(page, '/items?dialog=intake');
+  const ui = view(page);
+  await ui.getByRole('button', { name: '创建新商品', exact: true }).click();
+  await ui.getByLabel('新商品名称', { exact: true }).fill('本次试用酸奶 ' + f.sku.slice(-6));
+  await choose(ui, '商品分类', branchName);
+  await ui.getByLabel('归类依据', { exact: true }).fill('本次食品下新增酸奶');
+  await ui.getByLabel('入库件数', { exact: true }).fill('2');
+  await ui.getByRole('button', { name: '核对入库信息', exact: true }).click();
+  await ui.getByRole('button', { name: '确认入库', exact: true }).click();
+  await ui.getByRole('button', { name: '仅本次批准并入库 2 件' }).click();
+  await expect(ui.getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        (window as any).host.contextUpdates.some(
+          (v: any) => v.structuredContent?.committed_intake?.item_count === 2,
+        ),
+      ),
+    )
+    .toBe(true);
+  expect(
+    (await writes(page)).filter((r: any) => r.arguments.operation === 'commit_intake'),
+  ).toHaveLength(1);
 });

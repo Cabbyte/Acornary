@@ -43,10 +43,13 @@ export const domainErrorStatus = (code: string): number | undefined =>
   Object.hasOwn(statuses, code) ? statuses[code] : undefined;
 
 export function errorRecovery(code: string) {
-  if (['REVISION_CONFLICT', 'STATE_CONFLICT', 'SYNC_RESET_REQUIRED', 'INVALID_CURSOR'].includes(code))
+  if (
+    ['REVISION_CONFLICT', 'STATE_CONFLICT', 'SYNC_RESET_REQUIRED', 'INVALID_CURSOR'].includes(code)
+  )
     return 'REREAD_AND_REVIEW';
-  if (['IDEMPOTENCY_CONFLICT', 'CURSOR_STALE'].includes(code))
-    return 'RECOVER_ORIGINAL_REQUEST';
-  if (['UNAUTHORIZED', 'FORBIDDEN', 'SESSION_CHANGED'].includes(code)) return 'REAUTHORIZE';
+  if (['IDEMPOTENCY_CONFLICT', 'CURSOR_STALE'].includes(code)) return 'RECOVER_ORIGINAL_REQUEST';
+  if (code === 'UNAUTHORIZED') return 'REAUTHORIZE';
+  if (code === 'FORBIDDEN') return 'CHECK_PERMISSIONS';
+  if (code === 'SESSION_CHANGED') return 'REREAD_AND_REVIEW';
   return domainErrorStatus(code) ? 'FIX_REQUEST' : 'RETRY_SAME_REQUEST';
 }

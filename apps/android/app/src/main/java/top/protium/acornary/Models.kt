@@ -34,7 +34,15 @@ const val CALLBACK = "$ORIGIN/android/oauth/callback"
     fun quantity() = remaining?.let { "${it.value} ${if (it.unit == "count") "份" else if (it.unit == "percent") "%" else it.unit}" } ?: "余量未记录"
     fun matches(search: String) = "$name $brand $specification".contains(search.trim(), ignoreCase = true)
 }
-@Serializable data class StockSnapshot(val version: Int = 1, val household: Household, val synced_at: String, val items: List<StockItem>)
+@Serializable data class IntakeBatch(val operation_id: String, val created_at: String, val item_ids: List<String>)
+@Serializable data class StockSnapshot(val version: Int = 1, val household: Household, val synced_at: String, val items: List<StockItem>,
+    val intake_batches: List<IntakeBatch> = emptyList()) {
+    fun printableBatches(): List<Pair<IntakeBatch,List<StockItem>>> {
+        val current = items.filter { it.canConsume }.associateBy { it.id }
+        return intake_batches.map { batch -> batch to batch.item_ids.distinct().mapNotNull(current::get) }
+            .filter { it.second.isNotEmpty() }
+    }
+}
 @Serializable data class Note(val id: String, val title: String? = null, val body: String, val updated_at: String)
 @Serializable data class ItemDetail(val item: StockItem, val notes: List<Note> = emptyList(), val household: Household, val synced_at: String)
 @Serializable data class HistoryChange(val path: String, val before: JsonElement? = null, val after: JsonElement? = null)
