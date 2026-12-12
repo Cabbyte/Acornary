@@ -73,7 +73,10 @@ describe.skipIf(!url)('Batch 1 operations on isolated PostgreSQL 18', () => {
     c = await pool.connect();
     dir = await mkdtemp(join(tmpdir(), 'acornary-ops-db-'));
     for (const name of (await readdir('migrations')).filter(
-      (n) => /^00[1-8]_.*\.sql$/.test(n) || n === '011_sync_changes.sql',
+      (n) =>
+        /^00[1-8]_.*\.sql$/.test(n) ||
+        n === '011_sync_changes.sql' ||
+        n === '026_intake_routines.sql',
     ))
       await copyFile(join('migrations', name), join(dir, name));
     // Exercise an actual old ledger row, not a synthesized checksum.
@@ -369,6 +372,13 @@ describe.skipIf(!url)('Batch 1 operations on isolated PostgreSQL 18', () => {
       await c.query('UPDATE items SET display_name=$1 WHERE id=$2', ['runtime write', item]);
       await c.query('UPDATE catalog_nodes SET name=$1 WHERE id=$2', ['runtime write', catalog]);
       await c.query('UPDATE notes SET body=$1 WHERE id=$2', ['runtime write', note]);
+      for (const table of ['intake_preferences', 'intake_home']) {
+        for (const privilege of ['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
+          expect(
+            (await c.query('SELECT has_table_privilege($1, $2) AS allowed', [table, privilege]))
+              .rows[0].allowed,
+          ).toBe(true);
+      }
       await c.query("INSERT INTO barcode_index VALUES($1,'ops-test',$2)", [household, catalog]);
       expect((await c.query("DELETE FROM barcode_index WHERE barcode='ops-test'")).rowCount).toBe(
         1,
