@@ -49,6 +49,14 @@ test('Ant Design cross-page UUID selection, responsive draft, date and keyboard 
   await expect(page.getByRole('checkbox', { name: `选择 ${f.name}`, exact: true })).toHaveCount(60);
   await page.getByRole('checkbox', { name: '选择当前已加载物品', exact: true }).check();
   await expect(page.getByText('已选 60 件', { exact: true })).toBeVisible();
+  await expect(page.getByRole('checkbox', { name: `选择 ${f.name}`, exact: true })).toHaveCount(60);
+  await page
+    .getByRole('checkbox', { name: `选择 ${f.name}`, exact: true })
+    .last()
+    .uncheck();
+  await expect(page.getByText('已选 59 件', { exact: true })).toBeVisible();
+  await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(0);
+  await page.getByRole('button', { name: '取消选择' }).click();
   await page.locator('main a[href*="/items/item_"]').first().click();
   await page.getByRole('button', { name: '编辑', exact: true }).click();
   const drawer = page.getByRole('dialog', { name: '编辑物品', exact: true });
@@ -79,18 +87,14 @@ test('Ant Design cross-page UUID selection, responsive draft, date and keyboard 
       path: `output/playwright/antd-editor-${width}-${test.info().project.name || process.env.ACORNARY_E2E_BROWSER || 'chromium'}.png`,
     });
   }
-  await drawer.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByRole('button', { name: '保留草稿并关闭', exact: true }).click();
+  await drawer.getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '继续编辑', exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: '编辑', exact: true })).toBeFocused();
-  await page.locator('main').getByRole('link', { name: '我的物品', exact: true }).click();
+  await page.locator('main').getByRole('link', { name: '返回筛选结果', exact: true }).click();
   await expect(page.getByRole('searchbox', { name: '搜索物品', exact: true })).toHaveValue(f.name);
-  await expect(page.getByText('已选 60 件', { exact: true })).toBeVisible();
-  await expect(page.getByRole('checkbox', { name: `选择 ${f.name}`, exact: true })).toHaveCount(60);
-  await page
-    .getByRole('checkbox', { name: `选择 ${f.name}`, exact: true })
-    .last()
-    .uncheck();
-  await expect(page.getByText('已选 59 件', { exact: true })).toBeVisible();
+  await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(60);
+  await expect(page.getByRole('region', { name: '批量操作' })).toHaveCount(0);
 });
 test('Ant Design visual matrix covers lists, details, long forms, account, authorization and inspector', async ({
   page,
@@ -139,7 +143,17 @@ test('Ant Design visual matrix covers lists, details, long forms, account, autho
       .update('visual-acceptance-verifier-with-at-least-forty-three-characters')
       .digest('base64url'),
   });
-  await page.goto('/api/auth/oauth2/authorize?' + params);
+  const cloud = !!process.env.ACORNARY_E2E_CLOUD;
+  const authorize = '/api/auth/oauth2/authorize?' + params;
+  if (cloud) {
+    await page.goto(authorize);
+  } else {
+    // The local server has a built-in session and does not expose an OAuth provider.
+    // Exercise both UI layouts without granting access or submitting credentials.
+    expect((await page.request.get(authorize)).status()).toBe(404);
+    await page.goto('/consent?' + params);
+    await expect(page.getByRole('button', { name: '允许', exact: true })).toBeDisabled();
+  }
   await expect(page.getByRole('heading', { name: '授权访问松仓' })).toBeVisible();
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
@@ -154,7 +168,12 @@ test('Ant Design visual matrix covers lists, details, long forms, account, autho
   }
   const clean = await browser.newContext({ ignoreHTTPSErrors: true });
   const loginPage = await clean.newPage();
-  await loginPage.goto(new URL('/login', page.url()).href);
+  const loginUrl = new URL('/login', page.url());
+  if (!cloud) {
+    loginUrl.searchParams.set('client_id', 'browser-client');
+    loginUrl.searchParams.set('prompt', 'login');
+  }
+  await loginPage.goto(loginUrl.href);
   await expect(loginPage.getByRole('heading', { name: '欢迎回到松仓' })).toBeVisible();
   for (const width of widths) {
     await loginPage.setViewportSize({ width, height: 900 });

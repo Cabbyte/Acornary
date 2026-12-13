@@ -1,7 +1,7 @@
-import { Fragment } from 'react';
 import { Input, Select } from 'antd';
 import { Field } from '../../ui/primitives';
 import { CalendarInput, DecimalInput } from '../../ui/inputs';
+import { intakeDateLabel } from './intake-entry';
 import { label } from '../../lib/presentation';
 import type { Definition } from '../../ui/fields';
 import type { WriteFieldsProps } from './types';
@@ -16,10 +16,17 @@ export function AttributeEditor({
   return (
     <div className={styles.fields}>
       {fields.map((field, index) => (
-        <Fragment key={field.path}>
+        <div
+          key={field.path}
+          className={field.type === 'measurement' ? styles.measurement : undefined}
+        >
           <Field
-            label={field.label}
-            hint={field.type === 'list' ? '多个条码用逗号分隔；留空表示未记录' : undefined}
+            label={
+              field.path === 'expiry.date'
+                ? intakeDateLabel(values['expiry.date_kind'])
+                : field.label
+            }
+            hint={field.type === 'list' ? '多个条码用逗号分隔' : undefined}
           >
             {field.options ? (
               <Select
@@ -32,7 +39,7 @@ export function AttributeEditor({
                     value,
                     label:
                       field.path === 'expiry.date_kind' && value === 'ESTIMATED'
-                        ? '计划吃完（自行设定）'
+                        ? '计划吃完'
                         : label(value),
                   })),
                 ]}
@@ -64,7 +71,7 @@ export function AttributeEditor({
             )}
           </Field>
           {field.type === 'measurement' && (
-            <Field label={`${field.label}单位`}>
+            <Field className={styles.unitField} label={`${field.label}单位`}>
               <Select
                 value={values[`${field.path}.unit`] ?? field.units?.[0]}
                 onChange={(value) => onChange(`${field.path}.unit`, value)}
@@ -72,7 +79,7 @@ export function AttributeEditor({
               />
             </Field>
           )}
-        </Fragment>
+        </div>
       ))}
     </div>
   );

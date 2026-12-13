@@ -7,25 +7,46 @@ import {
   type WriteResult,
 } from '../../../../packages/contracts/src/web';
 import { ApiError, governance, read, write } from '../lib/api';
+import {
+  catalogActions,
+  groupReviewInstances,
+  categorySummary,
+  describeValue,
+  profileNames,
+} from '../features/writes/catalog-changes';
+import { intakeDateLabel } from '../features/writes/intake-entry';
+import { definitions, templateLabels, valueAt } from './fields';
+import type { TemplateId } from '../../../../packages/contracts/src/index';
 import { useSession } from '../lib/session';
 import { useInventory } from '../lib/inventory';
+import { label } from '../lib/presentation';
+import { fullPath } from '../lib/browse';
+import styles from '../features/writes/WriteSheet.module.css';
 
 export function CatalogReview({
   proposalId,
   onApproved,
+  onBusyChange,
 }: {
   proposalId: string;
+  onBusyChange?: (busy: boolean) => void;
   onApproved: (id: string, result?: WriteResult) => void | Promise<void>;
 }) {
-  const { session } = useSession();
-  const { data } = useInventory();
+  const { session, online } = useSession();
+  const { data, stale } = useInventory();
   const [review, setReview] = useState<any>();
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const title = (id: string) =>
     data.catalog.find((n) => n.id === id)?.name ??
-    data.items.find((n) => n.id === id)?.display_name ??
-    id;
+    (() => {
+      const item = data.items.find((n) => n.id === id);
+      return item ? itemName(item, data) + ' · ' + id.slice(-6) : '未找到对象 · ' + id.slice(-6);
+    })();
+  const path = (id: string) =>
+    ancestors(id, data.catalog)
+      .map((node) => node.name)
+      .join(' / ') || title(id);
   const load = () => {
     setReview(undefined);
     setError('');
@@ -58,35 +79,31 @@ export function CatalogReview({
     'clothing.size': '尺码',
     'device.connector': '接口',
     'device.rated_power_w': '额定功率',
+    'device.electrical': '电气参数',
   };
   const proposal = review?.proposal;
   const rule = proposal?.rule;
   const intake = proposal?.kind === 'intake_exception' ? proposal.intake : null;
-  const count = intake?.lines
-    .flatMap((line: any) => line.instances)
-    .reduce((n: number, i: any) => n + i.count, 0);
+  const batchTotal =
+    intake?.lines.length > 1
+      ? intake.lines
+          .flatMap((line: any) => line.instances)
+          .reduce((total: number, row: any) => total + row.count, 0)
+      : undefined;
   const describe = (line: any, instance: any) => {
     const values = (id: string, attrs: any[] = []) =>
       attrs.find((a) => a.template_id === id)?.values ?? {};
     const defaults = intake.defaults ?? {};
     const location = instance.parent_id === undefined ? defaults.parent_id : instance.parent_id;
-    const place = location
-      ? ancestors(location, data.items)
-          .map((a) => itemName(a, data))
-          .join(' / ') || '位置待核对'
-      : '未指定位置';
+    const place = location ? fullPath(location, data) : '';
     const fact = (type: string, key: string) =>
       values(type, instance.initial_attributes)[key] ??
       values(type, defaults.initial_attributes)[key];
     const amount = fact('contents', 'remaining');
+    const accuracy = fact('contents', 'accuracy');
     const expiry = {
       ...values('lifecycle', defaults.initial_attributes).expiry,
       ...values('lifecycle', instance.initial_attributes).expiry,
-    };
-    const kinds: Record<string, string> = {
-      USE_BY: '保质期',
-      BEST_BEFORE: '最佳食用期',
-      ESTIMATED: '计划吃完',
     };
     const opening = fact('lifecycle', 'opening')?.state;
     const sku = data.catalog.find((n) => n.id === line.product.catalog_node_id);
@@ -95,18 +112,96 @@ export function CatalogReview({
       instance.display_name,
       product?.brand,
       product?.specification,
-      instance.count + ' 件',
       place,
-      amount && '每件 ' + amount.value + ' ' + amount.unit,
-      expiry.date && (kinds[expiry.date_kind] ?? '日期') + ' ' + expiry.date,
+      amount &&
+        '每件剩余 ' +
+          (accuracy === 'ESTIMATED' ? '约 ' : '') +
+          amount.value +
+          ' ' +
+          label(amount.unit) +
+          (accuracy === 'MEASURED' ? '（实测）' : ''),
+      expiry.date && intakeDateLabel(expiry.date_kind) + ' ' + expiry.date,
       opening === 'SEALED' ? '未开封' : opening === 'OPENED' ? '已开封' : null,
     ]
       .filter(Boolean)
       .join(' · ');
   };
+  const command = proposal?.kind === 'catalog_command' ? proposal : null;
+  const actionName =
+    command && Object.hasOwn(catalogActions, command.operation)
+      ? catalogActions[command.operation as keyof typeof catalogActions]
+      : undefined;
+  function commandChanges() {
+    const input = command.input;
+    const id = input.catalog_node_id ?? input.target?.id ?? input.item_id;
+    const node = data.catalog.find((record) => record.id === id);
+    const item = data.items.find((record) => record.id === id);
+    const rows = [
+      { label: '操作', children: actionName ?? '当前版本无法识别，请更新后重新核对。' },
+    ];
+    if (id) rows.push({ label: '对象', children: title(id) });
+    const changes = (label: string, before: unknown, after: unknown) => {
+      rows.push({ label, children: describeValue(before) + ' → ' + describeValue(after) });
+    };
+    if (command.operation === 'create_catalog_node') {
+      rows.push({ label: input.kind === 'GROUP' ? '新分类' : '新商品', children: input.name });
+    } else if (input.name) changes('名称', node?.name, input.name);
+    if ('parent_id' in input) {
+      const destination = input.parent_id ? path(input.parent_id) : '顶层目录';
+      if (node)
+        changes('所属分类', node.parent_id ? path(node.parent_id) : '顶层目录', destination);
+      else rows.push({ label: '所属分类', children: destination });
+    }
+    if ('profile' in input)
+      changes('商品类型', node?.profile && profileNames[node.profile], profileNames[input.profile]);
+    if ('capabilities' in input) changes('自定义功能', node?.capabilities, input.capabilities);
+    if ('one_off' in input) changes('仅使用一次', node?.one_off, input.one_off);
+    if (input.core?.catalog_node_id) {
+      changes('所属商品', item && title(item.catalog_node_id), title(input.core.catalog_node_id));
+    }
+    if (input.reason && input.reason !== proposal.reason)
+      rows.push({ label: '原因', children: input.reason });
+    if (command.operation === 'void_catalog_node')
+      rows.push({ label: '执行后', children: '商品将作废，不再用于入库。' });
+    const attributes = [
+      ...(input.initial_attributes ?? []),
+      ...(input.attributes ?? []),
+      ...(input.template_id ? [input] : []),
+    ];
+    for (const patch of attributes) {
+      const template = patch.template_id as TemplateId;
+      const old = (node ?? item)?.attributes.find((a) => a.template_id === template);
+      rows.push({ label: '资料', children: templateLabels[template] ?? template });
+      if (command.operation === 'upgrade_attributes')
+        changes(
+          '模板版本',
+          patch.from_version ?? old?.template_version,
+          patch.to_version ?? patch.template_version,
+        );
+      const fields = definitions[template] ?? [];
+      const updates = new Set<string>([...Object.keys(patch.set ?? {}), ...(patch.unset ?? [])]);
+      if (patch.values || command.operation === 'remove_attributes') {
+        // Include fields dropped by full template replacement as well as supplied values.
+        for (const key of [...Object.keys(old?.values ?? {}), ...Object.keys(patch.values ?? {})]) {
+          const nested = fields.filter((field) => field.path.startsWith(key + '.'));
+          if (!nested.length) updates.add(key);
+          for (const field of nested) updates.add(field.path);
+        }
+      }
+      for (const key of updates) {
+        const before = valueAt(old?.values, key);
+        const after = patch.values ? valueAt(patch.values, key) : patch.set?.[key];
+        if (before === undefined && after === undefined && !patch.unset?.includes(key)) continue;
+        changes(fields.find((field) => field.path === key)?.label ?? key, before, after);
+      }
+    }
+    return rows.map((row, index) => ({ key: String(index), ...row }));
+  }
   const previous = review?.policy?.rules?.find((r: any) => r.branch_id === rule?.branch_id);
   const approve = async () => {
+    if (busy || !online || stale || (command && !actionName)) return;
     setBusy(true);
+    onBusyChange?.(true);
     setError('');
     try {
       const result =
@@ -140,14 +235,26 @@ export function CatalogReview({
       setError((e as Error).message);
     } finally {
       setBusy(false);
+      onBusyChange?.(false);
     }
   };
   return (
     <Card
-      title={intake ? '本次入库 · ' + count + ' 件' : rule ? '长期分类规则' : '分类变更确认'}
+      className={styles.approval}
+      title={
+        proposal && (
+          <div className={styles.title}>
+            <strong>{data.household.name}</strong>
+            <span>
+              {rule ? '长期分类规则' : review.status === 'APPROVED' ? '已批准 · 仅本次' : '仅本次'}
+            </span>
+          </div>
+        )
+      }
       size="small"
       style={{ margin: '12px 0' }}
     >
+      {!proposal && !error && <p role="status">正在核对变更…</p>}
       {error && (
         <Alert
           type="error"
@@ -157,14 +264,13 @@ export function CatalogReview({
       )}
       {proposal && (
         <Space orientation="vertical" style={{ width: '100%' }}>
-          <p>{proposal.reason}</p>
-          <strong>
-            {intake
-              ? review.status === 'APPROVED'
-                ? '已批准，按原请求核对或继续入库。'
-                : '只适用于这批实物，不改变长期规则。'
-              : review.effect}
-          </strong>
+          {(!intake ||
+            !intake.lines.some(
+              (line: any) => line.product.classification_reason?.trim() === proposal.reason.trim(),
+            )) &&
+            proposal.reason !== '核对本次明确的目录修改' && <p>{proposal.reason}</p>}
+          {command && <p>批准后还需提交原操作</p>}
+          {batchTotal && <strong>共 {batchTotal} 件</strong>}
           {rule ? (
             <Descriptions
               size="small"
@@ -218,63 +324,34 @@ export function CatalogReview({
                 },
               ]}
             />
-          ) : proposal.kind === 'intake_exception' ? (
-            <ul>
-              {proposal.intake.lines.map((line: any, i: number) => (
-                <li key={i}>
-                  {line.product.name ?? title(line.product.catalog_node_id)} ·{' '}
-                  {line.instances.reduce((n: number, instance: any) => n + instance.count, 0)} 件 ·{' '}
-                  {line.product.parent_id ? title(line.product.parent_id) : '沿用已有归类'}
-                  {line.instances.map((instance: any, index: number) => (
-                    <p key={index}>{describe(line, instance)}</p>
-                  ))}
-                  {line.product.new_groups?.length
-                    ? ` / ${line.product.new_groups.join(' / ')}`
-                    : ''}
-                </li>
-              ))}
-            </ul>
+          ) : intake ? (
+            intake.lines.map((line: any, i: number) => {
+              const groups = groupReviewInstances(line.instances);
+              const total = groups.reduce((n, row) => n + row.count, 0);
+              return (
+                <section key={i} className={styles.approvalLine}>
+                  <h3 className={styles.product}>
+                    <span>{line.product.name ?? title(line.product.catalog_node_id)}</span>
+                    <span>× {total} 件</span>
+                  </h3>
+                  <p>{categorySummary(line.product, path)}</p>
+                  {line.product.classification_reason && (
+                    <p>归类理由 · {line.product.classification_reason}</p>
+                  )}
+                  {groups.map((instance, index) => {
+                    const details = describe(line, instance);
+                    if (groups.length === 1) return details && <p key={index}>{details}</p>;
+                    return (
+                      <p key={index}>
+                        {instance.count} 件 · {details || '未指定位置'}
+                      </p>
+                    );
+                  })}
+                </section>
+              );
+            })
           ) : (
-            <Descriptions
-              column={1}
-              size="small"
-              items={[
-                {
-                  key: 'operation',
-                  label: '操作',
-                  children: (
-                    {
-                      create_catalog_node: '独立创建目录',
-                      update_catalog_node: '修改目录名称',
-                      move_catalog_node: '移动目录',
-                      bind_attributes: '绑定商品资料',
-                      update_attributes: '修改商品资料',
-                      remove_attributes: '移除商品资料',
-                      correct_item: '纠正实物所属商品',
-                    } as Record<string, string>
-                  )[proposal.operation],
-                },
-                {
-                  key: 'target',
-                  label: '对象',
-                  children:
-                    proposal.input.name ??
-                    title(
-                      proposal.input.catalog_node_id ??
-                        proposal.input.target?.id ??
-                        proposal.input.item_id ??
-                        '',
-                    ),
-                },
-                {
-                  key: 'parent',
-                  label: '目标分类',
-                  children: proposal.input.parent_id
-                    ? title(proposal.input.parent_id)
-                    : '未指定或根目录',
-                },
-              ]}
-            />
+            command && <Descriptions column={1} size="small" items={commandChanges()} />
           )}
           {previous && (
             <details>
@@ -286,30 +363,33 @@ export function CatalogReview({
             </details>
           )}
           <details>
-            <summary>查看原始请求与版本</summary>
+            <summary>原始请求与版本</summary>
             <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
               {JSON.stringify(proposal, null, 2)}
             </pre>
           </details>
-          <p>
-            {rule
-              ? '规则只约束今后的操作，不移动或修正旧记录。'
-              : intake
-                ? '确认后将按上述明细整批入库。遇到中断可用同一笔请求恢复。'
-                : '授权只适用于上述内容。确认后仍需提交原操作。'}
-          </p>
+          {(stale || !online) && (
+            <Alert type="warning" title="请恢复连接并刷新库存，再核对变更。" />
+          )}
+          {rule && <p>仅影响今后的操作</p>}
           <Button
             type="primary"
             loading={busy}
-            disabled={session.can_write === false}
+            danger={
+              command?.operation === 'void_catalog_node' ||
+              command?.operation === 'remove_attributes'
+            }
+            disabled={
+              !online || stale || session.can_write === false || (!intake && !rule && !actionName)
+            }
             onClick={() => void approve()}
           >
             {rule
               ? '保存为长期规则'
               : intake
                 ? review.status === 'APPROVED'
-                  ? '继续入库 ' + count + ' 件'
-                  : '仅本次批准并入库 ' + count + ' 件'
+                  ? '继续入库'
+                  : '批准并入库'
                 : '仅批准本次'}
           </Button>
         </Space>
@@ -321,6 +401,8 @@ export function PendingCatalogReviews() {
   const { session } = useSession();
   const { data, refresh } = useInventory();
   const [message, notify] = useState('');
+  const [expanded, setExpanded] = useState<string>();
+  const [reviewing, setReviewing] = useState(false);
   const [pending, setPending] = useState<Array<{ id: string; kind: string }>>([]);
   useEffect(() => {
     if (session.can_write === false) return;
@@ -345,25 +427,64 @@ export function PendingCatalogReviews() {
     };
   }, [session.cache_key, session.can_write, data.pending_reviews, data.cached_at]);
   if (session.can_write === false) return null;
+  const current =
+    expanded && !pending.some((p) => p.id === expanded)
+      ? ''
+      : (expanded ?? (pending.length === 1 && session.host === 'mcp' ? pending[0].id : ''));
+  const labels: Record<string, string> = {
+    policy: '长期规则',
+    intake_exception: '本次入库',
+    catalog_command: '目录变更',
+  };
   return (
     <>
       {message && <Alert type="success" closable onClose={() => notify('')} title={message} />}
-      {pending.map((p) => (
-        <CatalogReview
-          key={p.id}
-          proposalId={p.id}
-          onApproved={(_, saved) => {
-            setPending((rows) => rows.filter((r) => r.id !== p.id));
-            if (saved) {
-              const total = saved.affected_objects.filter(
-                (o) => o.kind === 'ITEM' && o.before_revision === 0,
-              ).length;
-              notify('已入库 ' + total + ' 件，手机可按本次入库打印。');
-              void refresh().catch(() => notify('已入库 ' + total + ' 件，请刷新库存。'));
-            } else notify(p.kind === 'policy' ? '长期规则已保存。' : '已批准本次变更，尚未执行。');
-          }}
-        />
-      ))}
+      {pending.length > 0 && (
+        <div style={{ marginBottom: 16 }}>
+          <Button
+            disabled={reviewing}
+            aria-expanded={!!current}
+            onClick={() => setExpanded(current ? '' : pending[0].id)}
+          >
+            {current ? '收起待核对事项' : '查看待核对事项'} · {pending.length}
+          </Button>
+          {current && pending.length > 1 && (
+            <Space wrap style={{ marginTop: 8 }}>
+              {pending.map((p) => (
+                <Button
+                  key={p.id}
+                  disabled={reviewing}
+                  aria-pressed={p.id === current}
+                  type={p.id === current ? 'primary' : 'default'}
+                  onClick={() => setExpanded(p.id)}
+                >
+                  {labels[p.kind] ?? '其他变更'} · {p.id.slice(-6)}
+                </Button>
+              ))}
+            </Space>
+          )}
+        </div>
+      )}
+      {pending
+        .filter((p) => p.id === current)
+        .map((p) => (
+          <CatalogReview
+            onBusyChange={setReviewing}
+            key={p.id}
+            proposalId={p.id}
+            onApproved={(_, saved) => {
+              setExpanded('');
+              setPending((rows) => rows.filter((r) => r.id !== p.id));
+              if (saved) {
+                const total = saved.affected_objects.filter(
+                  (o) => o.kind === 'ITEM' && o.before_revision === 0,
+                ).length;
+                notify('已入库 ' + total + ' 件');
+                void refresh().catch(() => notify('已入库 ' + total + ' 件，请刷新库存。'));
+              } else notify(p.kind === 'policy' ? '长期规则已保存' : '已批准，尚未执行');
+            }}
+          />
+        ))}
     </>
   );
 }

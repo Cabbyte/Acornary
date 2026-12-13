@@ -94,9 +94,7 @@ function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
       >
         {expired ? (
           <main className="loading">
-            <Notice danger>
-              连接授权已失效。请在 ChatGPT 中重新授权后重新打开插件。草稿未自动提交。
-            </Notice>
+            <Notice danger>连接授权已失效，请在连接设置中重新授权。</Notice>
           </main>
         ) : (
           <>
@@ -113,7 +111,6 @@ function InventoryApp({ envelope }: { envelope: PluginEnvelope }) {
                 </Button>
               </Notice>
             )}
-            {!envelope.session.can_write && <Notice>当前连接只有读取权限。</Notice>}
             <RouterProvider router={router} />
           </>
         )}
@@ -160,9 +157,9 @@ void connection
   .catch(() =>
     render(
       <main className="loading">
-        <Notice danger>无法连接库存。请检查插件授权后重新打开。</Notice>
+        <Notice danger>连接失败</Notice>
         <Button onClick={() => location.reload()} htmlType="button" type="primary">
-          重试连接
+          重试
         </Button>
       </main>,
     ),

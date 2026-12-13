@@ -1,3 +1,4 @@
+import { antThemeFromTokens, tokens } from './tokens';
 import { App, ConfigProvider, Form, theme, type ThemeConfig } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import dayjs from 'dayjs';
@@ -19,32 +20,17 @@ export function useViewport() {
 }
 export const acornaryTheme: ThemeConfig = {
   algorithm: theme.defaultAlgorithm,
-  token: {
-    colorPrimary: '#AB5F40',
-    colorPrimaryHover: '#965136',
-    colorPrimaryActive: '#7D422C',
-    colorPrimaryText: '#87472F',
-    colorPrimaryTextHover: '#723B29',
-    colorLink: '#8F4C32',
-    colorLinkHover: '#723B29',
-    colorBgLayout: '#F6F0E6',
-    colorBgContainer: '#FFFCF6',
-    colorText: '#2B2420',
-    colorTextSecondary: '#68615C',
-    colorTextDescription: '#68615C',
-    colorTextPlaceholder: '#756D66',
-    borderRadius: 8,
-    borderRadiusLG: 12,
-    fontSize: 14,
-    controlHeight: 36,
-    fontFamily:
-      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif',
-  },
+  ...antThemeFromTokens(),
   components: {
-    Layout: { headerBg: '#F6F0E6', siderBg: '#F6F0E6' },
-    Menu: { itemBg: 'transparent', activeBarBorderWidth: 0, itemSelectedColor: '#87472F' },
-    Tree: { titleHeight: 36, nodeSelectedColor: '#87472F' },
-    Descriptions: { labelColor: '#68615C' },
+    Layout: { headerBg: tokens.colors.paper, siderBg: tokens.colors.surface },
+    Menu: {
+      itemBg: 'transparent',
+      activeBarBorderWidth: 0,
+      itemSelectedColor: tokens.colors.accentHover,
+    },
+    Tree: { titleHeight: tokens.controls.md, nodeSelectedColor: tokens.colors.accentHover },
+    Descriptions: { labelColor: tokens.colors.muted },
+    Button: { primaryShadow: 'none', defaultShadow: 'none' },
     Table: { cellPaddingBlock: 10 },
   },
 };
@@ -58,10 +44,16 @@ export function AcornaryUIProvider({ children }: { children: ReactNode }) {
       button={{ autoInsertSpace: false }}
       theme={{
         ...acornaryTheme,
-        token: { ...acornaryTheme.token, ...(mobile ? { controlHeight: 44, fontSize: 16 } : {}) },
+        token: {
+          ...acornaryTheme.token,
+          ...(mobile ? { controlHeight: 44, controlHeightSM: 44, fontSize: 16 } : {}),
+        },
         components: {
           ...acornaryTheme.components,
-          Tree: { ...acornaryTheme.components?.Tree, titleHeight: mobile ? 44 : 36 },
+          Tree: {
+            ...acornaryTheme.components?.Tree,
+            titleHeight: mobile ? 44 : tokens.controls.md,
+          },
         },
       }}
       getPopupContainer={(node) => node?.ownerDocument.body ?? document.body}

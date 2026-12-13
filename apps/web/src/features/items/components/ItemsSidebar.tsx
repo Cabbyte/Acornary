@@ -1,48 +1,27 @@
 import { Link, useLocation } from '@tanstack/react-router';
-import { useMemo } from 'react';
-import { useInventory } from '../../../lib/inventory.js';
-import { useInventoryView } from '../../inventory/view.js';
-import { isContainer } from '../../../../../../packages/contracts/src/web.js';
-import { attentionFor, physicalItems, todayFor } from '../selectors/items.js';
+import { readCoreSearch } from '../../../app/search.js';
+import { useStock } from '../useStock.js';
+import { Icon } from '../../../ui/icons/Icon.js';
 import styles from './ItemsSidebar.module.css';
 
-export function ItemsSidebar({ show }: { show: boolean }) {
+export function ItemsSidebar() {
   const location = useLocation();
-  const { data } = useInventory();
-  const view = useInventoryView();
-  const params = new URLSearchParams(location.searchStr);
-  const attentionOnly = params.get('view') === 'attention';
-
-  const containerIds = useMemo(
-    () => new Set(data.items.filter(isContainer).map((item) => item.id)),
-    [data.items],
-  );
-  const items = useMemo(() => physicalItems(view.items, containerIds), [view.items, containerIds]);
-  const today = todayFor(data.household.timezone ?? 'Asia/Shanghai');
-  const attentionCount = items.filter((item) => attentionFor(item, today)).length;
-  const locations = useMemo(() => {
-    const counts = new Map<string, { label: string; count: number }>();
-    for (const item of items) {
-      const id = item.location.id;
-      if (!id) continue;
-      const current = counts.get(id) ?? { label: item.location.label, count: 0 };
-      current.count += 1;
-      counts.set(id, current);
-    }
-    return [...counts.entries()].sort((a, b) => b[1].count - a[1].count).slice(0, 8);
-  }, [items]);
-
-  if (!show) return null;
-
+  const { items, locations, attentionCount, today, stale } = useStock();
+  const params = readCoreSearch(location.searchStr);
+  const [, section, id, group] = location.pathname.split('/');
+  const scope = section === 'places' ? id : params.location;
+  const category = id === 'group' ? group : params.category;
+  const scoped = { ...params, category, location: undefined };
+  const filtered = Boolean(category || params.q || scope || (section === 'items' && id));
   return (
     <div className={styles.side}>
       <div className={styles.section}>
-        <p className={styles.label}>视图</p>
+        <p className={styles.label}>{stale ? '上次更新' : '全家库存'}</p>
         <Link
           to="/items"
           search={{ ui: 'next' }}
           className={styles.view}
-          data-active={!attentionOnly ? 'true' : undefined}
+          data-active={!filtered && params.view !== 'attention'}
         >
           <span>全部物品</span>
           <b>{items.length}</b>
@@ -51,41 +30,36 @@ export function ItemsSidebar({ show }: { show: boolean }) {
           to="/items"
           search={{ ui: 'next', view: 'attention' }}
           className={styles.view}
-          data-active={attentionOnly ? 'true' : undefined}
+          data-active={!filtered && params.view === 'attention'}
         >
           <span>需留意</span>
-          <b>{attentionCount}</b>
+          <b>{today && !stale ? attentionCount : '—'}</b>
         </Link>
       </div>
-      <div className={styles.section}>
-        <p className={styles.label}>位置</p>
-        <Link
-          to="/items"
-          search={{ ui: 'next' }}
-          className={styles.view}
-          data-active={location.pathname === '/items' ? 'true' : undefined}
-        >
-          <span>全部位置</span>
-          <b>{items.length}</b>
-        </Link>
-        {locations.map(([key, entry]) => (
-          <Link
-            key={key}
-            to={`/places/${key}`}
-            search={{ ui: 'next' }}
-            className={styles.view}
-            data-active={
-              location.pathname === `/places/${key}` || location.pathname === `/places/${key}/`
-                ? 'true'
-                : undefined
-            }
-            title={entry.label}
-          >
-            <span className={styles.truncate}>{entry.label}</span>
-            <b>{entry.count}</b>
-          </Link>
-        ))}
-      </div>
+      {locations.length > 0 && (
+        <div className={styles.section}>
+          <p className={styles.label}>按位置浏览</p>
+          {scope && (
+            <Link to="/items" search={scoped} className={styles.view}>
+              全部位置
+            </Link>
+          )}
+          {locations.map((entry) => (
+            <Link
+              key={entry.id}
+              to={`/places/${entry.id}`}
+              search={scoped}
+              className={styles.view}
+              data-active={scope === entry.id}
+              title={entry.label}
+            >
+              <Icon name="map-pin" size={15} />
+              <span className={styles.truncate}>{entry.label}</span>
+              {!params.q && !category && params.view !== 'attention' && <b>{entry.count}</b>}
+            </Link>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

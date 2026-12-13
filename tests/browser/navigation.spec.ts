@@ -75,10 +75,10 @@ async function fixture(page: Page) {
       ],
     })
   )[0].id;
-  const sku = (await write('create_catalog_node', { kind: 'SKU', name: `布局牛奶 ${suffix}` }))[0]
-    .id;
+  const productName = `布局牛奶 ${suffix}`;
+  const sku = (await write('create_catalog_node', { kind: 'SKU', name: productName }))[0].id;
   const items = await write('create_items', { catalog_node_id: sku, count: 8, parent_id: fridge });
-  return { room, roomName, fridge, fridgeName, item: items[0].id };
+  return { room, roomName, fridge, fridgeName, productName, item: items[0].id };
 }
 
 test('Ant Design location scopes include descendants and preserve search on detail return', async ({
@@ -92,6 +92,7 @@ test('Ant Design location scopes include descendants and preserve search on deta
   const f = await fixture(page);
   await page.goto(`/places/${f.room}`);
   const rows = page.locator('main a[href*="/items/item_"]');
+  await page.getByRole('button', { name: `展开 ${f.productName} · 8 件`, exact: true }).click();
   await expect(rows).toHaveCount(8);
   await page.getByRole('searchbox', { name: '搜索物品', exact: true }).fill('布局牛奶');
   for (const width of [1440, 1024, 390, 360]) {
@@ -99,7 +100,7 @@ test('Ant Design location scopes include descendants and preserve search on deta
     await expect(rows).toHaveCount(8);
     await rows.first().click();
     await expect(page.locator('main header')).toContainText(f.fridgeName);
-    await page.locator('main').getByRole('link', { name: '我的物品', exact: true }).click();
+    await page.locator('main').getByRole('link', { name: '返回当前位置', exact: true }).click();
     await expect(page).toHaveURL(new RegExp(`/places/${f.room}`));
     await expect(page.getByRole('searchbox', { name: '搜索物品', exact: true })).toHaveValue(
       '布局牛奶',
@@ -113,6 +114,22 @@ test('Ant Design location scopes include descendants and preserve search on deta
     .getByRole('menuitem', { name: `${f.roomName} / ${f.fridgeName}`, exact: true })
     .click();
   await expect(page).toHaveURL(new RegExp(`/places/${f.fridge}`));
+  await expect(rows).toHaveCount(8);
+  await page.goto('/search?' + new URLSearchParams({ q: f.productName }));
+  await expect(rows).toHaveCount(8);
+  await page.locator(`main a[href^="/items/${f.item}?"]`).click();
+  await expect(page.getByRole('link', { name: /所属商品/ })).toBeVisible();
+  const original = page.url();
+  await page.getByRole('link', { name: /所属商品/ }).click();
+  await page.getByRole('link', { name: '查看全部' }).click();
+  await expect(rows).toHaveCount(8);
+  await page.locator(`main a[href^="/items/${f.item}?"]`).click();
+  await expect(page).toHaveURL(original);
+  await page.locator('main').getByRole('link', { name: '返回搜索结果', exact: true }).click();
+  await expect(page).toHaveURL(/\/search\?/);
+  await expect(page.getByRole('searchbox', { name: '搜索物品', exact: true })).toHaveValue(
+    f.productName,
+  );
   await expect(rows).toHaveCount(8);
   expect(errors).toEqual([]);
 });

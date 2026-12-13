@@ -1,3 +1,4 @@
+import { expiryLabel } from '../features/inventory/adapters/dates.js';
 import { entityId } from '../../../../packages/contracts/src/ids.js';
 import {
   attr,
@@ -46,7 +47,7 @@ export function itemLabelContent(item: ItemRecord, data: Pick<InventoryData, 'ca
   return {
     name: itemName(item, data),
     specification: sku ? (attr(sku, 'product')?.specification ?? '') : '',
-    title: date.title,
+    title: date.date ? expiryLabel(attr(item, 'lifecycle')?.expiry?.date_kind) : date.title,
     date: date.date,
     suffix: entityId('item').parse(item.id).slice(-6).toLowerCase(),
   };

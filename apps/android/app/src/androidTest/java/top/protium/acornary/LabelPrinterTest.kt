@@ -56,6 +56,13 @@ class LabelPrinterTest {
         assertTrue(lines.all { paint.measureText(it) <= 80f })
         assertEquals(16f, paint.textSize, 0.01f)
     }
+    @Test fun longProductNameKeepsDistinguishingEnding() {
+        val paint = Paint().apply { textSize = 16f }
+        val lines = LabelRenderer.lines("家庭装冷藏风味低糖酸奶长名称大包装椰香", paint, 90f, 2, keepEnding = true)
+        assertEquals(2, lines.size)
+        assertTrue(lines.last().contains("…") && lines.last().endsWith("椰香"))
+        assertTrue(lines.all { paint.measureText(it) <= 90f })
+    }
     @Test fun processRecreationRetainsOnlyUncertainMarkerAndAcknowledgementClearsIt() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val recovery = PrintRecovery(context)

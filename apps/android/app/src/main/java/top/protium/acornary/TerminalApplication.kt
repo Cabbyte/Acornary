@@ -24,7 +24,16 @@ class TerminalApplication : Application() {
         super.onCreate()
         val database = Room.databaseBuilder(this, TerminalDatabase::class.java, "terminal.db").addMigrations(TerminalDatabase.MIGRATION_1_2).build()
         preferences = TerminalPreferences(this, scope)
-        repository = TerminalRepository(this, database.dao(), TerminalAuth(this))
+        repository = TerminalRepository(this, database.dao(), TerminalAuth(this)) { operation ->
+            if (operation.command in setOf("consume_item_content", "consume_items")) {
+                // A preference write must never turn an acknowledged inventory command into a retry.
+                runCatching {
+                    preferences.update { old ->
+                        if (old.draft.startsWith("${operation.scope}|${operation.itemId}|")) old.copy(draft = "") else old
+                    }
+                }
+            }
+        }
         printJournal = PrintJournal(database.dao(), repository, printer, scope)
         ready = scope.async { repository.initialize() }
         scope.launch { ready.await(); printJournal.scopeChanged(repository.state.value.session?.scope) }
@@ -56,6 +65,7 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     val printer get() = app.printer
     val printJournal get() = app.printJournal
     val page = MutableStateFlow(0)
+    val fromAmbient = MutableStateFlow(false)
     val browse = MutableStateFlow(BrowseState())
     val settingsPage = MutableStateFlow("root")
     init { viewModelScope.launch { state.map { it.session?.scope }.distinctUntilChanged().drop(1).collect { browse.value = BrowseState(); page.value = 0 } } }
@@ -75,6 +85,10 @@ class TerminalViewModel(application: Application) : AndroidViewModel(application
     fun logout() = viewModelScope.launch { repo.logout() }
     fun callback(intent: Intent) = viewModelScope.launch {
         app.ready.await()
+        if (intent.getBooleanExtra("from_ambient", false)) {
+            fromAmbient.value = true
+            intent.removeExtra("from_ambient")
+        }
         when (intent.action) {
             "top.protium.acornary.AUTH_COMPLETE" -> try { repo.auth.complete(intent); repo.refresh() } catch (_: Exception) { repo.logout(false); repo.message("登录未完成，请重新登录。") }
             "top.protium.acornary.AUTH_CANCELLED" -> { repo.auth.clear(); repo.message("已取消登录。") }

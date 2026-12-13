@@ -9,14 +9,12 @@ import { canPrintLabels, itemLabelURL } from '../lib/labels';
 import { embeddedRuntime } from '../lib/runtime';
 import { useSession } from '../lib/session';
 import { FormField, Notice } from './components';
+import { returnRoute } from '../next/screens/return-route';
+import styles from './label-print.module.css';
 
 export default function PrinterSettings() {
   const location = useLocation();
-  const returnTo = new URLSearchParams(location.searchStr).get('returnTo') ?? '';
-  const returnURL =
-    /^\/(items|catalog|places)(?:[/?]|$)/.test(returnTo) && !returnTo.includes('\\')
-      ? new URL(returnTo, window.location.origin)
-      : undefined;
+  const origin = returnRoute(location.searchStr, true);
   const { printer, size, density, connected, connecting, busy, name, error } = usePrinter();
   const { expired } = useSession();
   const supported = canPrintLabels() && !embeddedRuntime();
@@ -44,11 +42,19 @@ export default function PrinterSettings() {
   return (
     <>
       <header className="page-header">
-        <Link to="/settings">‹ 设置</Link>
+        {origin ? (
+          <Link className={styles.link} to={origin.to} search={origin.search}>
+            返回标签预览
+          </Link>
+        ) : (
+          <Link className={styles.link} to="/settings">
+            返回设置
+          </Link>
+        )}
         <h1>打印机与标签</h1>
       </header>
       <div className="content stack">
-        <Card className="card" title="打印机">
+        <Card className="card">
           <div className="stack">
             <Space wrap>
               <strong>{name || 'NIIMBOT D101'}</strong>
@@ -56,42 +62,43 @@ export default function PrinterSettings() {
                 {connecting ? '正在连接' : connected ? '已连接' : '未连接'}
               </Tag>
             </Space>
-            {!supported && <Notice>请在 Mac 的 Chrome 独立网页中配对和连接打印机。</Notice>}
-            <Space wrap>
-              <Button
-                type="primary"
-                disabled={!supported || expired || connecting || busy || connected}
-                loading={connecting}
-                onClick={() =>
-                  void printer.connect((disconnected) => new D101Printer(disconnected))
-                }
-              >
-                {name ? '重新连接' : '配对并连接 D101'}
-              </Button>
-              {connected && (
-                <Button disabled={busy} onClick={() => void printer.disconnect()}>
-                  断开连接
-                </Button>
-              )}
-              {name && (
-                <Button
-                  disabled={!supported || expired || busy || connecting}
-                  onClick={() =>
-                    void printer.connect((disconnected) => new D101Printer(disconnected), true)
-                  }
-                >
-                  更换打印机
-                </Button>
-              )}
-            </Space>
-            <small>
-              连接后，打开物品的“打印标签”即可预览和打印。关闭预览不会断开连接；刷新网页后可能需要重新配对。
-            </small>
-            {busy && <Notice>正在打印，请等待当前批次完成后更改设置。</Notice>}
+            {!supported && <Notice>当前仅可预览。请用家中终端或 Mac 版 Chrome 打印。</Notice>}
+            {supported && (
+              <Space wrap>
+                {!connected && (
+                  <Button
+                    type="primary"
+                    disabled={!supported || expired || connecting || busy || connected}
+                    loading={connecting}
+                    onClick={() =>
+                      void printer.connect((disconnected) => new D101Printer(disconnected))
+                    }
+                  >
+                    {name ? '重新连接' : '配对并连接 D101'}
+                  </Button>
+                )}
+                {connected && (
+                  <Button disabled={busy} onClick={() => void printer.disconnect()}>
+                    断开连接
+                  </Button>
+                )}
+                {name && (
+                  <Button
+                    disabled={!supported || expired || busy || connecting}
+                    onClick={() =>
+                      void printer.connect((disconnected) => new D101Printer(disconnected), true)
+                    }
+                  >
+                    更换打印机
+                  </Button>
+                )}
+              </Space>
+            )}
+            {busy && <Notice>打印完成后可更改设置</Notice>}
             {error && <Notice danger>{error}</Notice>}
           </div>
         </Card>
-        <Card className="card" title="标签纸与样式">
+        <Card className="card">
           <div className="stack">
             <FormField label="标签尺寸">
               <Select
@@ -112,30 +119,22 @@ export default function PrinterSettings() {
                 }))}
               />
             </FormField>
-            <p>默认样式：{profile.layout}</p>
-            <p>请装入与所选尺寸一致的标签纸。换纸后先打印一张，检查边距和扫码效果。</p>
             {preview.src && (
-              <img
-                className="label-preview"
-                width={profile.width}
-                height={profile.height}
-                src={preview.src}
-                alt={`${profile.name}标签样式示例`}
-              />
+              <>
+                <span className={styles.hint}>样张</span>
+                <img
+                  className="label-preview"
+                  width={profile.width}
+                  height={profile.height}
+                  src={preview.src}
+                  alt={`${profile.name}标签样式示例`}
+                />
+              </>
             )}
             {preview.error && <Notice danger>{preview.error}</Notice>}
-            <small>
-              这是样式示例，二维码不对应库存物品。设置保存在当前浏览器，预览为放大显示。
-            </small>
           </div>
         </Card>
-        {returnURL ? (
-          <Link to={returnURL.pathname} search={Object.fromEntries(returnURL.searchParams)}>
-            返回标签预览
-          </Link>
-        ) : (
-          <Link to="/items">返回我的物品</Link>
-        )}
+        {!origin && <Link to="/items">返回我的物品</Link>}
       </div>
     </>
   );

@@ -7,7 +7,9 @@
 
 .sidebar {
   position: sticky;
-  top: 0;
+  top: var(--ac-safe-top);
+  overflow-y: auto;
+  background: var(--ac-surface);
   display: flex;
   flex-direction: column;
   width: 224px;
@@ -20,16 +22,17 @@
 }
 
 .brand {
-  display: grid;
-  gap: 2px;
+  display: flex;
+  gap: 7px;
+  align-items: center;
   color: var(--ac-ink);
   text-decoration: none;
 }
 
 .brand strong {
   font-family: var(--ac-font-display);
-  font-size: 24px;
-  letter-spacing: 0.08em;
+  font-size: 22px;
+  letter-spacing: 0.02em;
 }
 
 .brand small {
@@ -37,7 +40,14 @@
   font-size: var(--ac-text-micro-size);
 }
 
+.brand img {
+  border-radius: 10px;
+}
 .household {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: var(--ac-radius-control);
+  background: var(--ac-paper);
   overflow: hidden;
   color: var(--ac-ink-2);
   font-size: var(--ac-text-body-size);
@@ -49,14 +59,14 @@
 .nav {
   display: grid;
   gap: 2px;
-  margin-top: var(--ac-space-4);
+  margin-top: 2px;
 }
 
 .navItem {
   display: flex;
   align-items: center;
   gap: var(--ac-space-2);
-  min-height: 40px;
+  min-height: 44px;
   font-size: var(--ac-text-body-size);
   padding: 0 var(--ac-space-3);
   border-radius: var(--ac-radius-control);
@@ -71,7 +81,7 @@
 }
 
 .navItem:hover {
-  background: var(--ac-surface);
+  background: var(--ac-paper);
 }
 
 .navItem[aria-current='page'] svg {
@@ -80,24 +90,38 @@
 
 .navItem[aria-current='page'] {
   background: var(--ac-accent-soft);
-  color: var(--ac-ink);
+  color: var(--ac-accent-hover);
   font-weight: 600;
 }
 
 .settings {
   margin-top: auto;
+  border-top: 1px solid var(--ac-line);
+  padding-top: 8px;
 }
 
 .main {
   min-width: 0;
   flex: 1;
-  padding: 42px var(--ac-space-7) var(--ac-space-7);
+  padding: 32px clamp(20px, 3vw, 48px) 48px;
 }
 
 .bottomNav {
   display: none;
 }
 
+@media (min-width: 768px) and (max-width: 1040px) {
+  .sidebar {
+    width: 184px;
+    padding: 18px 10px;
+  }
+  .brand {
+    gap: 5px;
+  }
+  .main {
+    padding: 20px 16px 40px;
+  }
+}
 @media (max-width: 767px) {
   .shell {
     display: block;
@@ -109,7 +133,7 @@
   }
 
   .main {
-    padding: var(--ac-space-4) var(--ac-space-4) var(--ac-space-6);
+    padding: 12px clamp(10px, 3.5vw, 18px) 32px;
   }
 
   .bottomNav {
@@ -120,7 +144,7 @@
     z-index: 20;
     display: flex;
     justify-content: space-around;
-    padding: 8px 12px;
+    padding: 4px 8px;
     border-top: 1px solid var(--ac-line);
     background: var(--ac-surface);
   }
@@ -129,8 +153,11 @@
     display: flex;
     align-items: center;
     justify-content: center;
-    min-width: 64px;
-    min-height: 44px;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 56px;
+    min-height: 52px;
     color: var(--ac-muted);
     font-size: var(--ac-text-micro-size);
     text-decoration: none;
@@ -155,4 +182,14 @@
   border-radius: var(--ac-radius-control);
   background: var(--ac-surface);
   color: var(--ac-ink);
+}
+
+.readOnly {
+  display: inline-block;
+  padding: var(--ac-space-1) var(--ac-space-2);
+  margin-bottom: var(--ac-space-2);
+  border-radius: var(--ac-radius-control);
+  background: var(--ac-info-soft);
+  color: var(--ac-info);
+  font-weight: 600;
 }

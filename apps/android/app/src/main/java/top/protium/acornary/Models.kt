@@ -31,7 +31,7 @@ const val CALLBACK = "$ORIGIN/android/oauth/callback"
 ) {
     val canOpen get() = !terminal && !is_container && opening_state != "OPENED" && opened_at == null
     val canConsume get() = !terminal && !is_container
-    fun quantity() = remaining?.let { "${it.value} ${if (it.unit == "count") "份" else if (it.unit == "percent") "%" else it.unit}" } ?: "余量未记录"
+    fun quantity() = remaining?.let { (if (accuracy == "ESTIMATED") "约 " else "") + "${it.value} ${it.unit.displayUnit()}" } ?: "余量未记录"
     fun matches(search: String) = "$name $brand $specification".contains(search.trim(), ignoreCase = true)
 }
 @Serializable data class IntakeBatch(val operation_id: String, val created_at: String, val item_ids: List<String>)
@@ -55,13 +55,25 @@ const val CALLBACK = "$ORIGIN/android/oauth/callback"
     }
 }
 fun upcoming(items: List<StockItem>, timezone: String): List<StockItem> {
-    val end = LocalDate.now(ZoneId.of(timezone)).plusDays(7)
-    return items.filter { !it.terminal && !it.is_container && it.reminder.date?.let { d -> LocalDate.parse(d) <= end } == true }
+    val today = LocalDate.now(ZoneId.of(timezone))
+    val end = today.plusDays(7)
+    val sorted = items.filter { !it.terminal && !it.is_container && it.reminder.date?.let { d -> LocalDate.parse(d) <= end } == true }
         .sortedWith(compareBy<StockItem> { it.reminder.date }.thenBy { it.name }.thenBy { it.id })
+    if (sorted.size <= 4) return sorted
+    // The first four items are also used by the standby display. Keep today's reminder visible.
+    val pinned = listOfNotNull(
+        sorted.firstOrNull { it.reminder.date == today.toString() },
+        sorted.firstOrNull { it.reminder.date!! < today.toString() && it.reminderTitle() in listOf("使用期限", "开封后期限") },
+        sorted.firstOrNull { it.reminder.date == today.plusDays(1).toString() }
+    )
+    return pinned + sorted.filterNot { it in pinned }
 }
 fun validateAmount(input: String, remaining: Amount): String {
-    require(input.length in 1..80 && Regex("^(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$").matches(input)) { "请输入正数，不使用科学计数法。" }
+    require(input.length in 1..80 && Regex("^(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$").matches(input)) {
+        if (input.startsWith("-")) "请输入大于 0 的数" else "请输入整数或小数"
+    }
     val value = BigDecimal(input)
-    require(value > BigDecimal.ZERO && value <= BigDecimal(remaining.value)) { "消耗量必须大于零，且不超过剩余量。" }
+    require(value > BigDecimal.ZERO) { "请输入大于 0 的数" }
+    require(value <= BigDecimal(remaining.value)) { "最多 ${remaining.value} ${remaining.unit.displayUnit()}" }
     return value.toPlainString()
 }

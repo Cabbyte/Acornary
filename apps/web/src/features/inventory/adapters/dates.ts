@@ -3,9 +3,22 @@ import type { DateFactView } from '../model/types.js';
 
 export type OpenDateState = 'UPCOMING' | 'DUE' | 'OVERDUE' | 'UNKNOWN';
 
+export function expiryLabel(kind: unknown) {
+  switch (kind) {
+    case 'USE_BY':
+      return '使用期限';
+    case 'BEST_BEFORE':
+      return '最佳食用期';
+    case 'ESTIMATED':
+      return '计划吃完';
+    default:
+      return '记录日期';
+  }
+}
+
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
-const dateParts = (value: string): [number, number, number] | null => {
+export const dateParts = (value: string): [number, number, number] | null => {
   const match = DATE_ONLY.exec(value);
   if (!match) return null;
   const year = Number(match[1]);
@@ -21,7 +34,8 @@ const dateParts = (value: string): [number, number, number] | null => {
   return [year, month, day];
 };
 
-const todayIn = (timezone: string, now: Date): string | null => {
+export const todayIn = (timezone: string, now: Date): string | null => {
+  if (!timezone) return null;
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone: timezone,
@@ -62,7 +76,7 @@ export function reminderToFacts(
   const opening = basis.some((entry) => entry.startsWith('lifecycle.opening'));
   const expiry = basis.some((entry) => entry.startsWith('lifecycle.expiry'));
   const isOpening = opening && !expiry;
-  const label = opening && expiry ? '到期' : isOpening ? '开封后期限' : '保质期';
+  const label = isOpening ? '开封后期限' : '记录日期';
   return [
     {
       key: isOpening ? 'lifecycle.opening' : 'lifecycle.expiry',
@@ -87,6 +101,6 @@ export function nextDateFact(next: DateFact | null | undefined): DateFactView | 
     basis: next.basis ?? null,
     state: next.state,
     completedOn: next.completed_on ?? null,
-    label: next.label,
+    label: next.key === 'lifecycle.expiry' ? expiryLabel(next.date_kind) : next.label,
   };
 }

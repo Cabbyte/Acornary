@@ -9,7 +9,7 @@ export interface ButtonProps {
   children?: ReactNode;
   /** Visual role. `type` below is the native button type, never Ant's visual `type`. */
   variant?: ButtonVariant;
-  /** md is 36px on desktop and 44px on phones; sm is 28px. */
+  /** Both sizes keep 44px touch targets on phones. */
   size?: ButtonSize;
   loading?: boolean;
   disabled?: boolean;

@@ -2,7 +2,12 @@ import type { NoteSummaryV2, NoteV2 } from '../../../../../../packages/contracts
 import type { NoteRecord } from '../../../../../../packages/contracts/src/web.js';
 import type { NoteView } from '../model/types.js';
 
+// The note summary API returns up to 160 Unicode code points.
 const MAX_EXCERPT = 160;
+export const canExpandNote = (note: NoteView) =>
+  note.body === undefined
+    ? Array.from(note.excerpt).length >= MAX_EXCERPT
+    : note.body !== note.excerpt;
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null;
@@ -17,7 +22,9 @@ export function toNoteView(note: NoteRecord | NoteSummaryV2 | NoteV2): NoteView 
       id: note.id,
       itemId: note.target.id,
       title: note.title ?? null,
-      excerpt: (note.excerpt ?? '').slice(0, MAX_EXCERPT),
+      excerpt: Array.from(note.excerpt ?? '')
+        .slice(0, MAX_EXCERPT)
+        .join(''),
       ...(body === undefined ? {} : { body }),
       updatedAt: note.updated_at,
       sensitivity: note.sensitivity ?? 'NORMAL',
@@ -28,7 +35,7 @@ export function toNoteView(note: NoteRecord | NoteSummaryV2 | NoteV2): NoteView 
     id: note.id,
     itemId: note.item_id,
     title: note.title ?? null,
-    excerpt: body.slice(0, MAX_EXCERPT),
+    excerpt: Array.from(body).slice(0, MAX_EXCERPT).join(''),
     body,
     updatedAt: note.updated_at,
     sensitivity: 'NORMAL',

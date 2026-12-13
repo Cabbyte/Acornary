@@ -48,6 +48,40 @@ export async function persist(key: string, value: unknown): Promise<void> {
 export function invalidatePendingStorage() {
   epoch++;
 }
+/** Sign-out clears the entire browser store, including drafts in other households. */
+export async function hasUnfinishedDrafts(): Promise<boolean> {
+  const db = await openDB();
+  try {
+    return await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction('records', 'readonly');
+      const store = tx.objectStore('records');
+      // Skip inventory snapshots without deserializing their potentially large values.
+      const cursor = store.openKeyCursor();
+      cursor.onsuccess = () => {
+        const row = cursor.result;
+        if (!row) return resolve(false);
+        if (!String(row.key).includes(':draft:')) return row.continue();
+        const request = store.get(row.key);
+        request.onsuccess = () => {
+          const draft = request.result;
+          if (
+            !draft?.result &&
+            (draft?.attempt ||
+              !draft?.original ||
+              JSON.stringify(draft.values) !== JSON.stringify(draft.original))
+          )
+            return resolve(true);
+          row.continue();
+        };
+      };
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally {
+    db.close();
+  }
+}
+
 export async function clearPrivateData() {
   invalidatePendingStorage();
   localStorage.removeItem('acornary-account');

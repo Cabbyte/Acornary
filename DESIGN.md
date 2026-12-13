@@ -1,76 +1,123 @@
 ---
 name: '松仓 · Acornary'
-description: '暖纸底、陶土强调的家庭库存工作台。'
+description: '家庭库存工作台。亮蓝标识操作与选择，青柠标识完成。'
 colors:
-  primary: '#AB5F40'
-  primary-hover: '#965136'
-  primary-active: '#7D422C'
-  primary-text: '#87472F'
-  primary-text-hover: '#723B29'
-  link: '#8F4C32'
-  paper: '#F6F0E6'
-  panel: '#FFFCF6'
-  ink: '#2B2420'
-  muted: '#68615C'
-  placeholder: '#756D66'
-  divider: '#E8DFD2'
-  instance-divider: '#EEE6DB'
-  selection: '#F5E5D8'
-  location-ink: '#51463D'
-  date-past: '#A33828'
-  consumption-border: '#DDC9B7'
+  primary: '#2455EB'
+  primary-hover: '#2048C4'
+  primary-active: '#173798'
+  primary-text: '#2048C4'
+  primary-text-hover: '#173798'
+  link: '#2048C4'
+  paper: '#F6F8FB'
+  panel: '#FFFFFF'
+  ink: '#17212E'
+  muted: '#536275'
+  placeholder: '#536275'
+  divider: '#E3E8EF'
+  instance-divider: '#E3E8EF'
+  selection: '#EBF1FF'
+  location-ink: '#334358'
+  date-past: '#AD2534'
+  consumption-border: '#73829A'
+  line-strong: '#73829A'
+  complete: '#C5F65B'
+  complete-ink: '#192915'
+  success: '#165D4D'
+  success-soft: '#DCFAE9'
+  warning: '#804500'
+  warning-soft: '#FFF0CE'
+  danger: '#AD2534'
+  danger-soft: '#FFE8EC'
+  info: '#2048C4'
+  info-soft: '#EBF1FF'
+  cat-food: '#FFEADB'
+  cat-food-ink: '#A53E0D'
+  cat-clothing: '#F0E9FF'
+  cat-clothing-ink: '#6C3CC2'
+  cat-device: '#E3EFFF'
+  cat-device-ink: '#2058AD'
+  cat-cleaning: '#D9F8F3'
+  cat-cleaning-ink: '#066860'
+  cat-neutral: '#EAF0F7'
+  cat-neutral-ink: '#455970'
 typography:
   brand:
-    fontFamily: '"Songti SC", "STSong", "SimSun", serif'
-    fontSize: '24px'
-    fontWeight: 600
-    letterSpacing: '0.08em'
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '22px'
+    fontWeight: 700
+    letterSpacing: '0.02em'
   headline:
-    fontFamily: '"Songti SC", "STSong", "SimSun", serif'
-    fontSize: '28px'
-    fontWeight: 600
-    lineHeight: 1.4
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '26px'
+    fontWeight: 700
+    lineHeight: 1.28
+    letterSpacing: '-0.02em'
   headline-mobile:
-    fontFamily: '"Songti SC", "STSong", "SimSun", serif'
-    fontSize: '24px'
-    fontWeight: 600
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '23px'
+    fontWeight: 700
+    lineHeight: 1.28
+    letterSpacing: '-0.02em'
   dossier-title:
-    fontFamily: '"Songti SC", "STSong", "SimSun", serif'
-    fontSize: '24px'
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '26px'
     fontWeight: 600
+    lineHeight: 1.25
+  section-title:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '20px'
+    fontWeight: 600
+    lineHeight: 1.3
   body:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: '14px'
+    fontWeight: 400
+    lineHeight: 1.5
   body-mobile:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: '16px'
+    fontWeight: 400
   group-title:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: '16px'
+    fontWeight: 600
+    lineHeight: 1.4
   instance-meta:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: '13px'
+    fontWeight: 400
+    lineHeight: 1.45
   instance-meta-mobile:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
     fontSize: '14px'
+    fontWeight: 400
+    lineHeight: 1.5
   remaining:
     fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
-    fontSize: '26px'
+    fontSize: '20px'
+    fontWeight: 700
+  nav-label:
+    fontFamily: '-apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif'
+    fontSize: '12px'
+    fontWeight: 600
 rounded:
   control: '8px'
   panel: '12px'
+  pill: '999px'
 spacing:
   tight: '4px'
   small: '8px'
   compact: '12px'
   section: '16px'
-  detail: '20px'
   page: '24px'
+  large: '32px'
+  spacious: '48px'
 components:
   button-primary:
     backgroundColor: '{colors.primary}'
+    textColor: '{colors.panel}'
     rounded: '{rounded.control}'
-    height: '36px'
+    height: '38px'
   button-primary-hover:
     backgroundColor: '{colors.primary-hover}'
   button-primary-active:
@@ -79,139 +126,141 @@ components:
     backgroundColor: '{colors.panel}'
     textColor: '{colors.ink}'
     rounded: '{rounded.control}'
-    height: '36px'
+    height: '38px'
+  button-small:
+    rounded: '{rounded.control}'
+    height: '32px'
+  button-touch:
+    rounded: '{rounded.control}'
+    height: '44px'
   input:
     backgroundColor: '{colors.panel}'
     textColor: '{colors.ink}'
     rounded: '{rounded.control}'
     typography: '{typography.body}'
-    height: '36px'
+    height: '38px'
+  inventory-search:
+    backgroundColor: '{colors.panel}'
+    textColor: '{colors.ink}'
+    rounded: '10px'
+    height: '42px'
   bottom-navigation:
     backgroundColor: '{colors.panel}'
     textColor: '{colors.muted}'
-    padding: '8px 12px'
+    typography: '{typography.nav-label}'
+    padding: '4px 8px'
   attention-filter:
-    rounded: '{rounded.control}'
+    backgroundColor: '{colors.selection}'
+    textColor: '{colors.primary-text}'
+    rounded: '10px'
+    height: '42px'
   inventory-panel:
     backgroundColor: '{colors.panel}'
     rounded: '{rounded.panel}'
-    padding: '24px'
   group-toggle:
     textColor: '{colors.ink}'
-    padding: '8px'
+    typography: '{typography.group-title}'
+    padding: '13px 16px'
   instance-selected:
     backgroundColor: '{colors.selection}'
-    rounded: '{rounded.control}'
-    padding: '10px 8px'
+    textColor: '{colors.ink}'
+    padding: '13px 16px'
   remaining-panel:
-    backgroundColor: '{colors.paper}'
-    rounded: '{rounded.control}'
+    backgroundColor: '{colors.selection}'
+    textColor: '{colors.primary-active}'
+    rounded: '{rounded.panel}'
     padding: '16px'
+  completion-mark:
+    backgroundColor: '{colors.complete}'
+    textColor: '{colors.complete-ink}'
+    rounded: '{rounded.pill}'
+    height: '32px'
 ---
 
 # Design System: 松仓 · Acornary
 
-## Overview
+## 设计方向
 
-**Creative North Star: "暖纸家庭储藏工作台"**
+先看家里有几件、放在哪里，再认准要动的那一件。浅灰蓝页面上用白色列表对齐物品、位置、数量和提醒。亮蓝引导操作，青柠只在结果确认后出现。信息密度靠对齐和层级控制，长名称可以换行。
 
-松仓用暖纸底与浅色内容面承载家庭物品，陶土色标记主要动作和选择。系统宋体只出现在品牌与少量标题，列表、数字和表单维持系统无衬线字体的清晰密度。
+[Web 主题值](apps/web/src/ui/tokens.ts) 同时供 Ant Design 与 [CSS 变量](apps/web/src/ui/tokens.css) 使用。前置表记录 Web 浅色值及业务组件覆盖值。[Android 主题](apps/android/app/src/main/java/top/protium/acornary/AcornaryTheme.kt) 使用 Material 3，在浅色和深色模式下分别定义前景与背景。品牌图标沿用原始资产。
 
-界面以商品摘要、可展开实物和按需出现的单件档案组织阅读。沿用 React 与 Ant Design 的控件行为，通过主题和业务布局表达已批准的方向；当前只提供浅色方案。
+## 色彩
 
-**Key Characteristics:**
+| 角色 | 前景 | 背景 | 用法 |
+| --- | --- | --- | --- |
+| 主要操作 | `#FFFFFF` | `#2455EB` | 添加物品、确认等当前主要动作 |
+| 选中 | `#2048C4` | `#EBF1FF` | 导航、筛选和已选范围。配合勾选、边线或字重 |
+| 完成 | `#192915` | `#C5F65B` | 入库回执的勾号、Android 已确认完成的标签 |
+| 成功提示 | `#165D4D` | `#DCFAE9` | 常规成功反馈 |
+| 待核对 | `#804500` | `#FFF0CE` | 需留意的计数、余量归零的选择 |
+| 错误与危险 | `#AD2534` | `#FFE8EC` | 错误、严重提醒和高风险后果 |
+| 信息 | `#2048C4` | `#EBF1FF` | 操作说明、信息提示 |
 
-- 暖纸与浅色内容面形成轻层次。
-- 商品摘要与紧凑实物条目共享同一阅读面。
-- 陶土强调动作与选择，状态保留语义。
-- 内容宽度决定分栏，移动端保留可触达操作。
+主按钮悬停用 `#2048C4`，按下用 `#173798`。普通文字链接用较深的蓝色。青柠色块配深色符号或文字，旁边明确写出结果和数量。待提交、结果未知或仍需核对时保留具体说明。
 
-本文件从当前实现提取，来源为 `apps/web/src/ui/theme.tsx`、`layout.css`、`inventory-layout.tsx`、`workbench.tsx`、`stash-results.tsx`、`item-inspector.tsx`、`activity.tsx`、`forms.tsx`、`components.tsx` 与 `apps/web/src/lib/stash.ts`。已对照 `.impeccable/review/` 的桌面、手机、展开分组及两种档案截图。前置 token 为规范值；未覆盖的 Ant Design 颜色、阴影和控件状态由当前主题算法管理，不另造一套默认值。
+页面底色为 `#F6F8FB`，内容面为白色。正文用 `#17212E`，位置和次级正文用 `#334358`，辅助文字与输入提示用 `#536275`。列表细线用 `#E3E8EF`，需要辨认的控件轮廓用 `#73829A`。浅底分类图标区分食品、衣物、设备、清洁和其他物品，名称与状态独立显示。颜色不能单独承担识别、提醒或授权。
 
-## Colors
+## 字体与数字
 
-### Primary
+界面使用设备自带的无衬线字体。中文优先采用系统字体，网页不请求远程字体。数量、日期和余量用等宽数字，短尾号用于区分同款实物。完整 ID 与版本信息可放在技术详情中。
 
-陶土 `primary` 用于主按钮、余量进度与交互强调。`primary-hover`、`primary-active` 记录实际按钮状态；较深的 `primary-text` 与 `primary-text-hover` 用于选中导航、树节点和交互文字；`link` 用于文本链接。
+| 文字角色 | Web 桌面 | 窄屏 |
+| --- | --- | --- |
+| 我的物品主标题 | 26px，700 | 内容宽至多 680px 时 23px，至多 355px 时 21px |
+| 单件档案标题 | 26px，600 | 手机 24px |
+| 分区标题 | 20px，600 | 20px，600 |
+| 物品名称 | 16px，600 | 16px，600 |
+| 位置、规格、尾号等说明 | 13–14px | 13–14px |
+| 输入 | 通用控件 14px，物品搜索 15px | 手机 16px |
+| 使用后剩余 | 消耗预览 20px | 消耗预览 20px |
 
-### Neutral
+## 布局与导航
 
-暖纸 `paper` 是页面背景及余量区域，浅纸 `panel` 是内容面。暖墨 `ink` 承担正文，`muted` 承担次要说明，`placeholder` 用于输入提示。`divider` 与 `instance-divider` 分隔商品与实物；`selection` 标记选中实物，`location-ink` 使位置说明清楚可辨。`consumption-border` 用于消耗选项边框。
+[工作台](apps/web/src/next/NextShell.tsx) 在 1040px 以上使用 224px 侧栏，768–1040px 使用 184px 侧栏。顶部展示品牌和当前家庭，底部放设置。插件中显示当前家庭名称，切换账号或管理连接需回到相应应用。
 
-`date-past` 是已过日期的语义文字色。其余警告、错误和信息提示继续使用 Ant Design 语义样式；例如档案信息条保留库的信息色，不强行改为品牌色。
+视口小于 768px 时切换到底部图文导航。我的物品、商品目录、动态和设置各占一份宽度，每项至少 56 × 52px，配 21px 图标和 12px 文字。当前页使用亮蓝、加粗图标描边和 `aria-current`。添加物品放在内容区。底部导航、批量工具条和抽屉需避开宿主安全区。
 
-**The Semantic Color Rule.** 陶土表达动作与选择，已过日期和库内状态提示保留各自语义，不把所有状态统一染成品牌色。
+[物品列表](apps/web/src/features/items/screens/ItemsScreen.module.css) 最大宽 1120px，单件档案最大宽 840px，设置最大宽 720px。列表按自身可用宽度重排。
 
-## Typography
+- 超过 820px 时按物品、存放位置、数量与状态、提醒与日期分列显示。
+- 至多 820px 时名称与数量同排，位置和提醒移到下方。保留独立的更多操作入口。
+- 至多 680px 时搜索独占一行，需留意、位置和排序排在下一行。至多 355px 时进一步缩小装饰图标，保留筛选文字。
 
-品牌与工作台标题使用系统宋体栈；正文、列表、表单和数字使用系统无衬线栈，具体栈见前置 token。无远程字体请求。
+桌面窄抽屉宽 480px，写入抽屉宽 560px，手机使用全宽。改变宽度时保留当前输入。批量工具条置于底部导航上方，选择范围有变化时提供明细核对。
 
-标题角色分别对应品牌、物品页标题和档案标题；不是所有 Ant Design 标题都改成宋体。商品摘要标题与实物说明沿用无衬线，手机实物说明增大一档。余量数字使用 `remaining` 角色，并启用等宽数字（`tabular-nums`）。完整 UUID 与 revision 收在技术信息，列表需要区分时展示稳定尾号。
+## 组件与交互
 
-## Layout
+### 物品与单件档案
 
-工作台在桌面使用侧栏和内容区；侧栏在宽屏为 224px、普通桌面为 200px，可收起为 64px。手机以顶部品牌/家庭切换与底部四项导航承载页面入口。添加物品属于页面操作，不属于导航。
+多件同款商品显示摘要，展开后逐件辨认。单件直接进入档案。列表行最小高度为 76px，名称和位置较长时按内容增高。选中行使用浅蓝底、左侧蓝线与勾选标记，展开组使用折叠箭头。进入批量模式后按实物选择，明确当前已加载的件数、已选件数及筛选外的选择。
 
-视口小于 768px 时采用手机布局，1200px 起启用宽屏条件。物品工作区再通过 ResizeObserver 测量内容宽度：`contentWidth = workspace.width - 48`。位置栏需同时满足宽屏和内容宽度至少 836px；并列档案还需内容宽度至少 1360px（320 + 656 + 384）。位置栏默认 224px，可在 180–320px 范围内调整，并按剩余宽度约束；列表保留 656px，档案占 360px 加 24px 间距。不要把这些条件简化成固定三栏。
+[单件档案](apps/web/src/next/screens/ItemScreen.tsx) 把名称与短码放在一起，余量和开封状态共用一行。日期类型、日期和临期提示一起显示。位置指向实际存放路径。「全部位置」只用于筛选。库存为空时直接提供「添加第一件」和「设置位置」，过滤后无结果则保留搜索与筛选。
 
-空间不足时位置使用抽屉，桌面档案使用 360px 抽屉；手机档案替换主列表视图。统一编辑 ActionDrawer 在桌面为 560px，手机为全宽，响应式变化保留同一草稿实例。主面板桌面内边距使用 `page`，手机使用 `section`；手机外层左右留 12px，底部预留导航空间。动态内容最大宽度为 900px。
+### 界面文字
 
-采用前置 spacing 的紧凑间距。长名称、位置与笔记允许换行；手机搜索独占首行，分组、位置和筛选排在下一行，关注按钮换行显示。宿主 safe area、可视视口高度与底部间隙参与布局和抽屉边界，需保留现有计算。
+- 同一信息在同一层级出现一次。标题说明对象，按钮说明结果，能从字段值看出的状态无需再加副标题。
+- [实物短码](apps/web/src/ui/ItemCode.tsx) 使用 14px 等宽字和等宽数字，保留原始大小写与前导零。可见文字省去「尾号」，读屏保留。重号时按需加长，窄屏先让品名换行，短码和带单位的数量保持完整。
+- 搜索、关闭、展开和已有上下文的新增操作可用图标。所有图标操作提供读屏名称。排序显示当前条件，消耗、补货和批准使用明确动词。
+- 输入框有固定标签，单位随数值显示。只在输入越界时给出修正值，如「最多 500 mL」。空输入不显示预览。估算量保留「约」，未知状态不推断成已知值。
+- 动态先显示物品和时间，再显示这笔操作。多件同次入库可以展开核对每件和补打标签。纸张、补打数与出纸结果有差异时要明确。
 
-## Elevation & Depth
+### 操作与输入
 
-自定义工作台与实物条目依靠色面、细线和间距形成层次，没有新增自定义阴影 token。按钮、抽屉、弹出层仍继承 Ant Design 的阴影与状态实现；不要将其描述为整个应用完全无阴影。
+通用桌面按钮高 38px，小按钮高 32px，手机按钮至少 44px。物品页工具栏的搜索及筛选控件桌面最小高度为 42px，窄屏为 44px。主按钮使用亮蓝实底，普通按钮用白底与清晰描边。高风险操作先说明对象和后果，保留明确的取消路径。焦点轮廓和禁用原因需清楚可见。
 
-**The Quiet Surface Rule.** 自定义内容面以暖色层次和细分隔线建立结构，控件浮层深度交由 Ant Design 处理。
+[写入抽屉](apps/web/src/ui/forms.tsx) 对已选商品的普通补货直接提供「入库 N 件」。新增商品或补充日期、开封、余量时再核对。需要分类审批时明确区分「申请批准」「仅批准本次」和「批准并入库」。提交成功后显示[入库回执](apps/web/src/features/items/components/IntakeReceipt.tsx)。
 
-减少动态效果模式将动画和过渡时长压到 0.01ms。其余状态过渡沿用组件库；当前没有独立业务动效时长或缓动曲线 token。
+消耗量恰好等于余量时显示「将移出在库清单」，主按钮改为「确认整件用完」。关闭时等待草稿保存，成功后可直接继续编辑。保存失败、请求结果待确认、已提交但尚未刷新各自提供对应操作。
 
-## Shapes
+### 层次与动效
 
-控件、选中行、余量与消耗区域使用 `control` 圆角；主内容面与档案面使用 `panel` 圆角。商品结果以细横线连接紧凑条目，不把每件实物包装成独立装饰挂牌。库内标签、分页与弹层继续遵循组件自身形状。
+通用控件圆角 8px，内容面 12px。列表以细线区分条目，轻阴影用于列表和悬浮工具条。常用间距为 4、8、12、16、24、32 和 48px。交互过渡使用 120ms 或 180ms，缓动为 `cubic-bezier(.2,.8,.2,1)`。Web 在减少动态效果模式下将过渡和动画缩短至 0.01ms，部分动画直接关闭。
 
-## Components
+## Android
 
-### Buttons
+Android 提供跟随系统、浅色和深色主题。浅色主操作、选中、待核对、危险与完成色沿用上表。深色背景为 `#10161F`，内容面为 `#171E29`，正文为 `#EDF2FA`，主要按钮使用 `#B4C6FF` 配 `#071B58`。完成标签保留青柠与深色字。标题使用 20sp、16sp 与 14sp，正文使用 14sp，辅助说明使用 12sp。Web 的像素尺寸不直接套用到 Android。
 
-主要动作使用陶土实底 Ant Design Button；移动、编辑、返回及筛选保留普通按钮，商品标题与实物入口使用文字按钮。默认控件高度为 36px；手机主控件和粗指针按钮至少 44px。主按钮 hover/active 颜色由前置 token 明确覆盖，其余状态由库负责。保留 disabled、loading、键盘焦点及可读名称。
+## 规范与验证范围
 
-### Inputs / Fields
-
-使用 Ant Design 输入、选择、日期及数字控件。容器与文字来自主题 token；桌面字号为 `body`，手机为 `body-mobile`。焦点、错误和禁用样式保留库行为。可选资料分区用细上边线与可展开标题，已有输入时保持可见。提交区在编辑容器底部保持可达。
-
-### Chips / Attention
-
-关注入口是带计数的筛选按钮，激活时使用主按钮状态，多个关注条件按“任一”组合并在界面说明。档案状态使用 Ant Design Tag 区分库存、可用性、开封与状况。标签样式不承担写入授权。
-
-### Cards / Containers
-
-主物品面板与宽屏档案采用浅纸面、较大圆角和内边距。余量区域使用暖纸底、小圆角，只有已记录余量才显示；只有百分比或有效同单位基准才显示进度。笔记与最近动态继续使用小尺寸 Ant Design Card。
-
-### Navigation
-
-桌面菜单使用透明背景、较深陶土选中文字，设置靠侧栏底部。手机导航四项为我的物品、商品目录、动态、设置，每项最小高度 44px、最小宽度 64px，并以 `aria-current` 表达当前页面。收起侧栏仍保留家庭切换入口。
-
-### Product Groups / Item Dossier
-
-商品摘要显示名称、件数、已知位置数及适用提醒，展开按钮最小高度 54px。展开后为带独立复选框的实物条目，入口最小高度 52px；选中实物用 `selection` 底色。单件组可直接进入档案，不能将分组名称代替实物 ID。
-
-档案顺序为识别与位置、已知事实及相关操作、资料、笔记、动态。技术字段折叠呈现，未知值不伪造填充。打开手机或并列档案时焦点移到标题，关闭后回到原入口；激活的编辑抽屉优先保持焦点。位置分隔条支持方向键、Home/End 与可见焦点边框（2px，偏移 2px）；入库核对区焦点边框为 2px、偏移 4px。
-
-侧车组件是用于展示的静态 HTML/CSS 转译，沿用这些角色和状态；生产行为仍由 React/Ant Design 实现。侧车合成 tonal ramps 仅供色彩浏览，不是新增应用颜色 token。
-
-## Do's and Don'ts
-
-### Do:
-
-- Do 使用前置 token 与现有 Ant Design 组件，继承其表单、焦点和错误反馈行为。
-- Do 保留未知事实、估计标识、日期类型与家庭时区语义；只为有效余量数据画进度。
-- Do 按可用内容宽度安排位置和详情，保留移动端 44px 主操作与 16px 输入文字。
-- Do 保留键盘展开、明确的选择范围、详情返回焦点和同一个编辑草稿实例。
-
-### Don't:
-
-- Don't 自动切换深色主题或增加远程字体依赖。
-- Don't 用装饰打孔、粗阴影或重复大卡片增加实物列表负担。
-- Don't 把商品组当成可直接消耗的实物，或用视觉简化隐藏写入目标。
-- Don't 把浏览器截图或文档完成称为真机、真实宿主或生产验收完成。
+[静态组件示例](.impeccable/design.json) 供浏览配色、文字层级与状态使用。示例色阶由基础颜色推算，仅用于预览。实际交互以应用代码为准。历史方向记录和截图保留当时的版本，设备、真实宿主及打印验证需查对应测试记录。

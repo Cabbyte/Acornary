@@ -24,6 +24,7 @@ export interface FactSourceView {
 
 export interface FactView {
   kind: FactKind;
+  dateKind?: DateFact['date_kind'] | 'OPENING' | 'UNKNOWN' | 'DEADLINE';
   label: string;
   value: string;
   tone?: Tone;
@@ -50,6 +51,7 @@ export interface ItemView {
   location: ItemLocationView;
   profile: Profile | null;
   status: ItemStatusView;
+  terminal?: boolean;
   facts: FactView[];
   attention: AttentionKind[];
   thumbnailUrl?: string;

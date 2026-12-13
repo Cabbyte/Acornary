@@ -101,9 +101,24 @@
     font-size: 24px;
   }
 
+  .bar {
+    align-items: center;
+  }
   .actions {
-    width: 100%;
-    justify-content: flex-start;
     padding-block: 0;
+  }
+  .copy {
+    min-width: min(100%, 140px);
+  }
+}
+@container (max-width: 350px) {
+  .bar {
+    gap: 6px;
+  }
+  .actions {
+    justify-content: flex-start;
+  }
+  .copy {
+    min-width: min(100%, 128px);
   }
 }

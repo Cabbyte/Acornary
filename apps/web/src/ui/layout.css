@@ -69,7 +69,7 @@ p {
   overflow-wrap: anywhere;
 }
 h1 {
-  font-size: 28px;
+  font-size: var(--ac-text-display-size);
   line-height: 1.4;
 }
 h2 {
@@ -340,10 +340,10 @@ dd {
 }
 .wb-title h1 {
   margin: 0;
-  font-size: 28px;
+  font-size: var(--ac-text-display-size);
 }
 .ac-page-title.ant-typography {
-  font-size: 28px;
+  font-size: var(--ac-text-display-size);
 }
 .wb-detail-heading.ant-typography {
   font-size: 24px;
@@ -967,7 +967,7 @@ dd {
 .wb-brand strong,
 .wb-title h1,
 .wb-detail-heading {
-  font-family: 'Songti SC', 'STSong', 'SimSun', serif;
+  font-family: var(--ac-font-display);
   font-weight: 600;
 }
 .wb-brand strong {
@@ -990,17 +990,17 @@ dd {
   align-items: center;
   gap: 8px;
   padding-block: 12px;
-  border-block: 1px solid #e8dfd2;
+  border-block: 1px solid var(--ac-line);
 }
 .stash-attention > span {
-  color: #68615c;
+  color: var(--ac-muted);
   margin-right: 4px;
 }
 .stash-results {
   margin-block: 12px;
 }
 .stash-group {
-  border-bottom: 1px solid #e8dfd2;
+  border-bottom: 1px solid var(--ac-line);
 }
 .stash-group-heading {
   display: flex;
@@ -1024,18 +1024,18 @@ dd {
 }
 .stash-group-toggle strong {
   display: block;
-  color: #2b2420;
+  color: var(--ac-ink);
   font-size: 16px;
   overflow-wrap: anywhere;
 }
 .stash-group-toggle small {
   display: block;
-  color: #68615c;
+  color: var(--ac-muted);
   margin-top: 4px;
   font-weight: 400;
 }
 .stash-instances {
-  border-top: 1px solid #eee6db;
+  border-top: 1px solid var(--ac-line);
   padding-bottom: 10px;
 }
 .stash-instance {
@@ -1049,7 +1049,7 @@ dd {
   margin-top: 10px;
 }
 .stash-instance.is-selected {
-  background: #f5e5d8;
+  background: var(--ac-accent-soft);
 }
 .stash-item-open.ant-btn {
   height: auto;
@@ -1069,14 +1069,14 @@ dd {
   overflow-wrap: anywhere;
 }
 .stash-item-copy > span {
-  color: #68615c;
+  color: var(--ac-muted);
   font-size: 13px;
 }
 .stash-item-copy .stash-item-location {
-  color: #51463d;
+  color: var(--ac-ink-2);
 }
 .stash-item-copy .stash-date-past {
-  color: #a33828;
+  color: var(--ac-danger);
 }
 .stash-item-copy .stash-note-match {
   font-style: italic;
@@ -1086,7 +1086,7 @@ dd {
 }
 .stash-remaining {
   padding: 16px;
-  background: #f6f0e6;
+  background: var(--ac-paper);
   border-radius: 8px;
 }
 .stash-remaining > strong {
@@ -1097,7 +1097,7 @@ dd {
 }
 .stash-consumption {
   padding: 12px;
-  border: 1px solid #ddc9b7;
+  border: 1px solid var(--ac-line-strong);
   border-radius: 8px;
 }
 .stash-note {
@@ -1105,7 +1105,7 @@ dd {
   overflow-wrap: anywhere;
 }
 .stash-optional {
-  border-top: 1px solid #e8dfd2;
+  border-top: 1px solid var(--ac-line);
   padding-top: 12px;
 }
 .stash-optional summary {
@@ -1184,4 +1184,71 @@ dd {
   .stash-attention small {
     flex-basis: 100%;
   }
+}
+
+:where(a, button, input, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--ac-accent);
+  outline-offset: 2px;
+}
+input[type='checkbox'] {
+  accent-color: var(--ac-accent);
+}
+.status-banner {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: min(100%, var(--ac-width-list));
+  margin: 0 auto 16px;
+  padding: 12px;
+  border-radius: var(--ac-radius-panel);
+  background: var(--ac-warning-soft);
+  color: var(--ac-warning);
+}
+.status-banner > :first-child {
+  flex: 1 1 180px;
+}
+@media (max-width: 767px) {
+  html,
+  html[data-plugin-layout] .ant-app {
+    scroll-padding-bottom: 80px;
+  }
+  .ant-dropdown .ant-dropdown-menu .ant-dropdown-menu-item,
+  .ant-select-dropdown .ant-select-item {
+    min-height: 44px;
+    align-items: center;
+  }
+  .ant-drawer .ant-drawer-body {
+    padding: 16px;
+  }
+  .ac-form-footer {
+    flex-wrap: wrap;
+  }
+  .ac-form-footer .ant-btn {
+    white-space: normal;
+    height: auto;
+    min-height: 44px;
+  }
+}
+
+.ac-visually-hidden {
+  user-select: none;
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+bdi.item-code {
+  color: var(--ac-muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 14px;
+  line-height: 1.35;
+  font-weight: 500;
+  letter-spacing: normal;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  user-select: all;
 }

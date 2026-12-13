@@ -27,7 +27,7 @@ const resolveLocation = (
   return {
     id: item.parent_id,
     path,
-    label: path.length ? path.join(' / ') : '未记录位置',
+    label: path.length ? path.join(' / ') : '未指定位置',
   };
 };
 
@@ -37,6 +37,7 @@ export function adaptSnapshot(raw: SnapshotV2): InventoryView {
   const itemsById = new Map(raw.items.map((item) => [item.id, item]));
   const items = raw.items.map((item) =>
     adaptItem(item, [], {
+      timezone: raw.household.timezone,
       catalogName: catalogById.get(item.catalog_node_id)?.name,
       profile: catalogById.get(item.catalog_node_id)?.profile ?? null,
       location: resolveLocation(item, itemsById, catalogById),

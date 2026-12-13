@@ -58,34 +58,41 @@ test('six distinct items: intake, open, consume, history and notes persist throu
   await page.goto(`/items/group/${f.sku}`);
   await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(6);
   await page.goto(`/items/${f.ids[0]}`);
-  await page.getByText('更多', { exact: true }).click();
   await page.getByRole('button', { name: '记录开封', exact: true }).click();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量').fill('200');
+  await page.getByLabel('消耗量').fill('200');
   await choose(page, '数量依据', '实测值');
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('800 mL', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('部分消耗', { exact: true })).toBeVisible();
   await page.goto(`/items/${f.ids[0]}`);
   await page.getByRole('button', { name: '添加笔记' }).click();
-  await page.getByLabel('笔记内容').fill('先用这一瓶。<script>alert(1)</script>');
+  await page.getByLabel('内容', { exact: true }).fill('先用这一瓶。<script>alert(1)</script>');
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.getByText(/先用这一瓶/)).toBeVisible();
+  await expect(
+    page.getByText('先用这一瓶。<script>alert(1)</script>', { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByRole('button', { name: '查看全文' })).toHaveCount(0);
   expect(await page.locator('main script').count()).toBe(0);
   await page.goto(`/items/group/${f.sku}`);
   await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(6);
   const totals = await fixtureRead(page, 'query_items', { catalog_node_ids: [f.sku] });
   expect(totals.content_totals.by_unit.mL.value).toBe('5800');
   await page.goto(`/catalog/${f.sku}`);
-  await page.getByRole('button', { name: '新增实物', exact: true }).click();
-  await page.getByLabel('入库件数').fill('2');
-  await page.getByRole('button', { name: '核对入库信息' }).click();
-  await page.getByRole('button', { name: '确认入库', exact: true }).click();
+  await page.getByRole('button', { name: '补货', exact: true }).click();
+  await page.getByLabel('件数', { exact: true }).fill('2');
+  await expect(page.getByRole('button', { name: '核对入库信息' })).toHaveCount(0);
+  await page.getByRole('button', { name: '入库 2 件', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
+  const batch = page.getByRole('region', { name: '本次入库', exact: true });
+  await expect(batch).toContainText(f.name);
+  await expect(batch.getByRole('status')).toContainText('已入库 2 件');
+  await batch.getByRole('button', { name: '本次入库明细' }).click();
+  await expect(batch.getByRole('link', { name: /尾号/ })).toHaveCount(2);
   await page.goto(`/items/group/${f.sku}`);
   await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(8);
 });
@@ -107,10 +114,10 @@ test.describe('injected response loss', () => {
       } else await route.continue();
     });
     await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-    await page.getByLabel('本次消耗量').fill('200');
-    await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+    await page.getByLabel('消耗量').fill('200');
+    await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
     await expect(page.getByRole('alert')).toContainText('连接中断');
-    await page.getByRole('button', { name: '重试同一次操作' }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '核对结果', exact: true }).click();
     await expect(page.getByRole('dialog')).toHaveCount(0);
     expect(payloads).toHaveLength(2);
     expect(payloads[0]).toEqual(payloads[1]);
@@ -123,18 +130,20 @@ test('concurrent modification requires reviewing fresh data before another submi
   const f = await fixture(page);
   await page.goto(`/items/${f.ids[0]}`);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量').fill('200');
+  await page.getByLabel('消耗量').fill('200');
   await command(page, 'consume_item_content', {
     item_id: f.ids[0],
     expected_revisions: { [f.ids[0]]: 1 },
     amount: { value: '100', unit: 'mL' },
     accuracy: 'MEASURED',
   });
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('heading', { name: '核对最新记录' })).toBeVisible();
-  await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeDisabled();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+  ).toBeDisabled();
   await page.getByRole('button', { name: '已核对，保留我的输入' }).click();
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('700 mL', { exact: true }).first()).toBeVisible();
 });
@@ -152,7 +161,7 @@ test('offline reload retains inventory and draft, reconnect never automatically 
   await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量').fill('123');
+  await page.getByLabel('消耗量').fill('123');
   await expect
     .poll(() =>
       page.evaluate(async () => {
@@ -171,16 +180,20 @@ test('offline reload retains inventory and draft, reconnect never automatically 
     .toBe(true);
   await context.setOffline(true);
   await page.reload();
-  await expect(page.getByLabel('本次消耗量')).toHaveValue('123');
-  await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeDisabled();
+  await expect(page.getByLabel('消耗量')).toHaveValue('123');
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+  ).toBeDisabled();
   let writes = 0;
   page.on('request', (r) => {
     if (r.url().includes('/api/write/')) writes++;
   });
   await context.setOffline(false);
-  await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+  ).toBeEnabled();
   expect(writes).toBe(0);
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('877 mL', { exact: true }).first()).toBeVisible();
 });
@@ -191,18 +204,22 @@ test('disconnect during editing preserves input and requires manual submission a
   const f = await fixture(page);
   await page.goto(`/items/${f.ids[0]}`);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量').fill('75');
+  await page.getByLabel('消耗量').fill('75');
   await context.setOffline(true);
-  await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeDisabled();
-  await expect(page.getByLabel('本次消耗量')).toHaveValue('75');
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+  ).toBeDisabled();
+  await expect(page.getByLabel('消耗量')).toHaveValue('75');
   let writes = 0;
   page.on('request', (r) => {
     if (r.url().includes('/api/write/')) writes++;
   });
   await context.setOffline(false);
-  await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeEnabled();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+  ).toBeEnabled();
   expect(writes).toBe(0);
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('925 mL', { exact: true }).first()).toBeVisible();
 });
@@ -222,23 +239,28 @@ test('mobile and desktop layouts, long names and accessible touch targets', asyn
   );
   await expect(page.getByRole('dialog')).toBeVisible();
   await page.getByLabel('品牌', { exact: true }).fill('桌面输入保留');
-  await page.screenshot({ path: 'output/playwright/webui-desktop-editor.png', fullPage: true });
+  await page.screenshot({
+    path: 'output/playwright/webui-desktop-editor.png',
+    fullPage: true,
+    animations: 'disabled',
+  });
   await page.setViewportSize({ width: 360, height: 640 });
   await expect(page.getByRole('dialog')).toBeVisible();
   await expect(page.getByLabel('品牌', { exact: true })).toHaveValue('桌面输入保留');
-  await page.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByRole('button', { name: '保留草稿并关闭', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '继续编辑', exact: true })).toBeVisible();
   await page.goto('/items');
   await page.getByRole('button', { name: '添加物品', exact: true }).click();
-  await page.getByRole('button', { name: '创建新商品' }).click();
+  await choose(page, '选择商品', '创建新商品');
   await page
-    .getByLabel('新商品名称', { exact: true })
+    .getByLabel('商品名称', { exact: true })
     .fill('长中文名称用于验证小屏幕布局和输入法弹出后的保存按钮是否仍然可达'.repeat(4));
   const button = page.getByRole('button', { name: '核对入库信息', exact: true });
   await button.scrollIntoViewIfNeeded();
   expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-  await page.screenshot({ path: 'output/playwright/webui-form-360.png' });
+  await page.screenshot({ path: 'output/playwright/webui-form-360.png', animations: 'disabled' });
 });
 test('moving a container keeps child identities and updates their displayed paths', async ({
   page,
@@ -276,9 +298,9 @@ test('moving a container keeps child identities and updates their displayed path
   });
   await page.goto(`/items/${box}`);
   await page.getByRole('button', { name: '移动', exact: true }).click();
-  await page.getByRole('combobox', { name: '目标位置' }).click();
-  await page.getByText(`全部位置 / 书房 ${suffix}`, { exact: true }).click();
-  await page.getByRole('button', { name: '确认移动 1 件', exact: true }).click();
+  await page.getByRole('combobox', { name: '移至' }).click();
+  await page.getByRole('treeitem', { name: `书房 ${suffix}`, exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '移动', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await page.goto(`/items/${f.ids[0]}`);
   await expect(page.locator('main header')).toContainText(`书房 ${suffix} / 收纳箱 ${suffix}`);
@@ -311,9 +333,9 @@ test('catalog templates, single-item finish and reasoned correction are editable
   await page.goto(`/catalog/${garmentId}?dialog=attributes&target=${garmentId}&template=clothing`);
   await page.getByLabel('材质', { exact: true }).fill('棉');
   await page.getByLabel('尺码', { exact: true }).fill('M');
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: '申请批准', exact: true }).click();
   await page.getByRole('button', { name: '仅批准本次', exact: true }).click();
-  await expect(page.getByText('已批准本次变更，请提交保存。')).toBeVisible();
+  await expect(page.getByText('已批准，尚未执行')).toBeVisible();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const product = await fixtureRead(page, 'get_catalog_node', { catalog_node_id: garmentId });
@@ -322,8 +344,8 @@ test('catalog templates, single-item finish and reasoned correction are editable
     size: 'M',
   });
   await page.goto(`/items/${f.ids[0]}`);
-  await page.getByText('更多', { exact: true }).click();
-  await page.getByRole('button', { name: '整件用完', exact: true }).click();
+  await page.getByRole('button', { name: '更多', exact: true }).click();
+  await page.getByRole('menuitem', { name: '整件用完', exact: true }).click();
   await page.getByRole('button', { name: '确认整件用完', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('0 mL', { exact: true }).first()).toBeVisible();
@@ -343,13 +365,14 @@ test('Ant Design pagination retains catalog, SKU and search return state', async
   await page.goto('/catalog');
   await page.getByRole('searchbox', { name: '搜索商品', exact: true }).fill(f.name);
   await page.locator(`main a[href^="/catalog/${f.sku}?"]`).click();
-  await page.getByRole('link', { name: '查看实物', exact: true }).click();
+  await page.getByRole('link', { name: '查看全部', exact: true }).click();
   const rows = page.locator('main a[href*="/items/item_"]');
   await expect(rows).toHaveCount(50);
   await page.getByRole('button', { name: '加载更多', exact: true }).click();
   await expect(rows).toHaveCount(60);
   await rows.last().click();
-  await page.locator('main').getByRole('link', { name: '我的物品', exact: true }).click();
+  await page.locator('main').getByRole('link', { name: '返回同款实物', exact: true }).click();
+  await expect(page).toHaveURL(new RegExp('/items/group/' + f.sku));
   await expect(rows).toHaveCount(60);
   await page.goto('/search');
   await page.getByRole('searchbox', { name: '搜索物品', exact: true }).fill(f.name);
@@ -367,58 +390,82 @@ test('Ant Design pagination retains catalog, SKU and search return state', async
   const room = snapshot.items.find((i: any) => i.display_name === '验收储藏室');
   const kitchen = snapshot.items.find((i: any) => i.display_name === '验收厨房');
   await page.goto(`/search?q=验收牛奶&location=${room.id}`);
+  await page.getByRole('button', { name: '展开 验收牛奶 1L · 6 件' }).click();
   await expect(rows).toHaveCount(6);
   await page.goto(`/search?q=验收牛奶&location=${kitchen.id}`);
   await expect(page.getByRole('heading', { name: '没有匹配的物品', exact: true })).toBeVisible();
 });
 
-test('Ant Design consumption validates inline and moving requires a separate path confirmation', async ({
+test('Ant Design shows feedback for the current quantity and only moves after explicit submission', async ({
   page,
 }) => {
   const f = await fixture(page);
   await page.goto(`/items/${f.ids[0]}`);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  for (const value of ['0', '-1', '1001', 'Infinity', 'NaN']) {
-    await page.getByLabel('本次消耗量', { exact: true }).fill(value);
-    await expect(page.getByRole('button', { name: '确认记录消耗', exact: true })).toBeDisabled();
+  const drawer = page.getByRole('dialog');
+  const preview = drawer.getByRole('status').filter({ hasText: '预计剩余' });
+  await expect(drawer.getByRole('alert')).toHaveCount(0);
+  await expect(preview).toHaveCount(0);
+  for (const [value, feedback] of [
+    ['0', '请输入大于 0 的数'],
+    ['-1', '请输入大于 0 的数'],
+    ['1001', '最多 1000 mL'],
+    ['Infinity', '请输入有效数字'],
+    ['NaN', '请输入有效数字'],
+  ]) {
+    await page.getByLabel('消耗量', { exact: true }).fill(value);
     await expect(
-      page.locator('section[aria-live="polite"]').filter({ hasText: '使用后剩余' }),
-    ).toContainText('填写消耗量后预览');
-    await expect(page.getByLabel('本次消耗量', { exact: true })).toHaveAttribute(
+      page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }),
+    ).toBeDisabled();
+    await expect(drawer.getByRole('alert')).toHaveText(feedback);
+    await expect(preview).toHaveCount(0);
+    await expect(page.getByLabel('消耗量', { exact: true })).toHaveAttribute(
       'aria-invalid',
       'true',
     );
   }
-  await page.getByLabel('本次消耗量', { exact: true }).fill('200');
-  await expect(
-    page.locator('section[aria-live="polite"]').filter({ hasText: '使用后剩余' }),
-  ).toContainText('800 mL');
+  await page.getByLabel('消耗量', { exact: true }).fill('200');
+  await expect(drawer.getByRole('alert')).toHaveCount(0);
+  await expect(preview).toContainText('800 mL');
+  await expect(drawer.getByRole('button', { name: '记录消耗', exact: true })).toBeEnabled();
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 900 });
-    await page.screenshot({ path: `output/playwright/soft-consume-${width}.png`, fullPage: true });
+    await page.screenshot({
+      path: `output/playwright/soft-consume-${width}.png`,
+      fullPage: true,
+      animations: 'disabled',
+    });
   }
-  await page.getByRole('button', { name: '取消', exact: true }).click();
-  await page.getByRole('button', { name: '保留草稿并关闭', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '关闭', exact: true }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '继续编辑', exact: true })).toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: '移动', exact: true }).click();
-  await expect(page.getByRole('button', { name: '确认移动 1 件' })).toBeDisabled();
-  await page.getByRole('combobox', { name: '目标位置', exact: true }).click();
-  await page.getByText('全部位置 / 验收厨房', { exact: true }).click();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '移动', exact: true }),
+  ).toBeDisabled();
+  await page.getByRole('combobox', { name: '移至', exact: true }).click();
   let writes = 0;
   page.on('request', (request) => {
     if (request.url().includes('/api/write/move_item')) writes++;
   });
-  await expect(
-    page.locator('section[aria-live="polite"]').filter({ hasText: '确认移至' }),
-  ).toContainText('全部位置 / 验收厨房');
+  await page.getByRole('tree').getByText('验收厨房', { exact: true }).click();
+  await expect(page.getByRole('tree')).toBeHidden();
+  await expect(drawer.getByTitle('验收厨房', { exact: true })).toBeVisible();
+  await expect(drawer.getByRole('button', { name: '移动', exact: true })).toBeEnabled();
   expect(writes).toBe(0);
-  await page.screenshot({ path: 'output/playwright/workbench-move-confirm-390.png' });
-  await page.getByRole('button', { name: '确认移动 1 件', exact: true }).click();
+  await page.screenshot({
+    path: 'output/playwright/workbench-move-confirm-390.png',
+    animations: 'disabled',
+  });
+  await page.getByRole('dialog').getByRole('button', { name: '移动', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   expect(writes).toBe(1);
   await expect(page.locator('main header')).toContainText('验收厨房');
   await page.getByRole('button', { name: '移动', exact: true }).click();
-  await expect(page.getByRole('button', { name: '确认移动 1 件' })).toBeDisabled();
+  await expect(
+    page.getByRole('dialog').getByRole('button', { name: '移动', exact: true }),
+  ).toBeDisabled();
 });
 
 test.describe('Ant Design committed write recovery', () => {
@@ -429,13 +476,13 @@ test.describe('Ant Design committed write recovery', () => {
     const f = await fixture(page);
     await page.goto(`/items/${f.ids[0]}`);
     await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-    await page.getByLabel('本次消耗量', { exact: true }).fill('150');
+    await page.getByLabel('消耗量', { exact: true }).fill('150');
     let writes = 0;
     page.on('request', (request) => {
       if (request.url().includes('/api/write/consume_item_content')) writes++;
     });
     await page.route('**/api/ui/snapshot', (route) => route.abort('failed'));
-    await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+    await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
     await expect(page.getByRole('button', { name: '刷新查看结果' })).toBeEnabled();
     await page.unroute('**/api/ui/snapshot');
     await page.getByRole('button', { name: '刷新查看结果' }).click();
@@ -452,18 +499,18 @@ test('session expiry preserves the exact pending edit and logout clears private 
   const f = await fixture(page);
   await page.goto(`/items/${f.ids[0]}`);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量').fill('175');
+  await page.getByLabel('消耗量').fill('175');
   await page.request.post('/api/auth/sign-out', {
     headers: { Origin: new URL(page.url()).origin },
     data: {},
   });
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   const loginDialog = page.getByRole('dialog', { name: '重新登录', exact: true });
   await expect(loginDialog).toBeVisible();
   await login(page);
   await expect(loginDialog).toHaveCount(0);
-  await expect(page.getByLabel('本次消耗量')).toHaveValue('175');
-  await page.getByRole('button', { name: '重试同一次操作' }).click();
+  await expect(page.getByLabel('消耗量')).toHaveValue('175');
+  await page.getByRole('dialog').getByRole('button', { name: '核对结果', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText('825 mL', { exact: true }).first()).toBeVisible();
   await page.goto('/settings');

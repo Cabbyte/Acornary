@@ -1,4 +1,6 @@
 import { Input, Select } from 'antd';
+import { useId } from 'react';
+import { label } from '../../lib/presentation';
 import { Field } from '../../ui/primitives';
 import type { WriteFieldsProps } from './types';
 import styles from './WriteSheet.module.css';
@@ -10,22 +12,33 @@ export function ConsumeSheet({
   unit,
   error,
   preview,
+  zero,
 }: WriteFieldsProps & {
   unit?: string;
   error?: string;
   preview?: string;
+  zero?: boolean;
 }) {
+  const unitId = useId();
   return (
     <div className={styles.fields}>
       <Field
-        label="本次消耗量"
+        label="消耗量"
         required
-        error={values.amount ? error : undefined}
-        hint={`单位：${unit || '未记录'}。应大于 0，且不超过当前剩余量。`}
+        className={styles.plainLabel}
+        error={values.amount || !unit ? error : undefined}
       >
         <Input
           autoFocus
           inputMode="decimal"
+          suffix={
+            unit && (
+              <span id={unitId} className={styles.unit}>
+                {label(unit)}
+              </span>
+            )
+          }
+          aria-describedby={unit ? unitId : undefined}
           maxLength={100}
           pattern="(0|[1-9][0-9]*)(\.[0-9]+)?"
           value={values.amount}
@@ -43,10 +56,18 @@ export function ConsumeSheet({
           ]}
         />
       </Field>
-      <section className={styles.preview} aria-live="polite">
-        <span>使用后剩余</span>
-        <strong>{preview || '填写消耗量后预览'}</strong>
-      </section>
+      <div role="status" className={styles.status}>
+        {zero ? (
+          <p className={styles.finishNotice}>将移出在库清单</p>
+        ) : (
+          preview && (
+            <div className={styles.preview}>
+              <span>预计剩余</span>
+              <strong>{preview}</strong>
+            </div>
+          )
+        )}
+      </div>
     </div>
   );
 }

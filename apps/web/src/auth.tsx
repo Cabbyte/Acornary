@@ -2,6 +2,7 @@ import { Button, Select } from 'antd';
 import { useEffect, useRef, useState } from 'react';
 import { authPost, Redirect, safeReturnTo, serverRedirect } from './lib/auth';
 import { useSession } from './lib/session';
+import styles from './features/settings/Account.module.css';
 import { JoinScreen } from './accounts';
 import { FormField, Notice } from './ui/components';
 export function AuthScreen() {
@@ -55,7 +56,7 @@ export function AuthScreen() {
   if (location.pathname === '/join') return <JoinScreen />;
   if (choosing && oauthQuery)
     return (
-      <main className="login stack">
+      <main className={`login ${styles.screen}`}>
         <h1>选择授权的家庭</h1>
         <FormField label="家庭">
           <Select
@@ -89,17 +90,36 @@ export function AuthScreen() {
     'inventory:write': '修改库存与文字笔记',
     offline_access: '保持连接（刷新授权最长 30 天）',
   };
+  const requested = [...new Set((params.get('scope') ?? '').split(/\s+/).filter(Boolean))];
+  const chosen = session.households?.find((h) => h.household_id === household);
   return (
-    <main className="login auth-consent">
-      <img src="/app-icon.png" width="76" height="76" alt="松仓" />
+    <main className={`login auth-consent ${styles.screen}`}>
+      <img src="/app-icon.png" width="56" height="56" alt="" />
       <h1>{consent ? '授权访问松仓' : '继续连接松仓'}</h1>
-      <p>{session.email}</p>
       {consent && oauthQuery ? (
         <>
-          {session.households?.length === 1 ? (
-            <p>授权家庭 · {session.households[0].name}</p>
-          ) : (
-            <FormField label="授权家庭">
+          <dl className={styles.identity}>
+            <div>
+              <dt>客户端</dt>
+              <dd>
+                <code className="oauth-client">{params.get('client_id')}</code>
+              </dd>
+            </div>
+            {session.email && (
+              <div>
+                <dt>账号</dt>
+                <dd>{session.email}</dd>
+              </div>
+            )}
+            {session.households?.length === 1 && (
+              <div>
+                <dt>授权家庭</dt>
+                <dd>{session.households[0].name}</dd>
+              </div>
+            )}
+          </dl>
+          {session.households?.length !== 1 && (
+            <FormField label="授权家庭" hint="授权固定到所选家庭">
               <Select
                 value={household}
                 onChange={(e) => setHousehold(e)}
@@ -110,21 +130,18 @@ export function AuthScreen() {
               />
             </FormField>
           )}
-          <p>以下客户端请求访问所选家庭的库存：</p>
-          <code className="oauth-client">{params.get('client_id')}</code>
-          <ul>
-            {(params.get('scope') ?? '')
-              .split(' ')
-              .filter(Boolean)
-              .map((scope) => (
-                <li key={scope}>{scopes[scope] ?? scope}</li>
-              ))}
+          <ul className={styles.permissions} id="requested-permissions" aria-label="请求的权限">
+            {requested.map((scope) => (
+              <li key={scope}>{scopes[scope] ?? scope}</li>
+            ))}
+            {!requested.includes('offline_access') && <li>访问令牌 5 分钟内有效</li>}
           </ul>
-          <p>仅在你刚从 Codex、ChatGPT 或其他受信任客户端发起连接时允许。</p>
-          <div className="stack">
+          <p>非本人发起，请拒绝。</p>
+          <div className={styles.buttons}>
             <Button
               htmlType="button"
-              disabled={busy}
+              aria-describedby="requested-permissions"
+              disabled={busy || !chosen}
               onClick={() => void act('oauth2/consent', { accept: true })}
               type="primary"
             >

@@ -126,6 +126,19 @@ async function restoreRoute(page: Page, route: string) {
   }, route);
 }
 
+async function showProposal(page: Page, id: string) {
+  const ui = view(page);
+  const toggle = ui.getByRole('button', { name: /^(查看|收起)待核对事项/ });
+  await expect(toggle).toBeVisible();
+  // A single proposal opens automatically. Other pending reviews may coexist in this household.
+  if ((await toggle.getAttribute('aria-expanded')) === 'false') {
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  }
+  if (!(await toggle.innerText()).endsWith('· 1'))
+    await ui.getByRole('button', { name: new RegExp(' · ' + id.slice(-6) + '$') }).click();
+}
+
 test('v2 navigation works with denied storage in the MCP sandbox', async ({ page }) => {
   await page.goto(origin);
   const embedded = view(page);
@@ -172,7 +185,7 @@ test('a late opener notification cannot invalidate the authoritative startup fal
     await h.mount();
   });
   await expect(view(page).getByRole('heading', { name: '我的物品', exact: true })).toBeVisible();
-  await expect(view(page).getByText(/无法连接库存/)).toHaveCount(0);
+  await expect(view(page).getByText(/连接失败/)).toHaveCount(0);
   expect(
     await page.evaluate(() =>
       (window as any).host.calls.filter((c: any) => c.name === 'get_inventory_view'),
@@ -245,6 +258,7 @@ test('v2 search and atomic editing share the sandbox model context', async ({ pa
   await search.fill(f.name);
   await search.press('Enter');
   await view(page)
+    .getByRole('main')
     .getByRole('link', { name: new RegExp(f.name) })
     .click();
   await expect
@@ -291,11 +305,11 @@ test('lost write response restores the exact request after sandbox remount and c
     (window as any).host.loseWrite = true;
   });
   await view(page).getByRole('button', { name: '保存', exact: true }).click();
-  await expect(view(page).getByRole('button', { name: '重试同一次操作' })).toBeVisible();
+  await expect(view(page).getByRole('button', { name: '核对结果', exact: true })).toBeVisible();
   const first = (await writes(page))[0];
   await page.evaluate(() => (window as any).host.mount());
-  await expect(view(page).getByRole('button', { name: '重试同一次操作' })).toBeVisible();
-  await view(page).getByRole('button', { name: '重试同一次操作' }).click();
+  await expect(view(page).getByRole('button', { name: '核对结果', exact: true })).toBeVisible();
+  await view(page).getByRole('button', { name: '核对结果', exact: true }).click();
   await expect(view(page).getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
   expect((await writes(page))[1]).toEqual(first);
   const item: any = await page.evaluate(
@@ -399,7 +413,10 @@ test('switching the backend household clears old inventory, selection and privat
     h.family = 1;
     h.notify({ content: [] });
   });
-  await expect(view(page).getByRole('heading', { name: '我的物品', exact: true })).toBeVisible();
+  // A household invalidation that overlaps a read is handled by the next 5 s poll.
+  await expect(view(page).getByRole('heading', { name: '我的物品', exact: true })).toBeVisible({
+    timeout: 10000,
+  });
   await expect(view(page).getByText(f.name, { exact: true })).toHaveCount(0);
   await expect(view(page).getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
   await expect.poll(() => page.evaluate(() => (window as any).host.context?.selection)).toBeNull();
@@ -454,8 +471,11 @@ test('narrow shared UI has no overflow and untrusted sibling messages cannot rep
   await expect
     .poll(() => page.evaluate(() => (window as any).host.context?.selection?.id))
     .toBe(f.id);
-  const frame = page.frames().find((f) => f.parentFrame() && f.url() === 'about:srcdoc')!;
-  expect(await frame.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(
+    await view(page)
+      .locator('html')
+      .evaluate((html) => html.scrollWidth <= innerWidth),
+  ).toBe(true);
   await page.screenshot({ path: 'output/playwright/plugin-selected-390.png' });
 });
 
@@ -495,8 +515,8 @@ test('failure to persist a committed result still restores the original idempote
     h.storage = 'ok';
     await h.mount();
   });
-  await expect(view(page).getByRole('button', { name: '重试同一次操作' })).toBeVisible();
-  await view(page).getByRole('button', { name: '重试同一次操作' }).click();
+  await expect(view(page).getByRole('button', { name: '核对结果', exact: true })).toBeVisible();
+  await view(page).getByRole('button', { name: '核对结果', exact: true }).click();
   await expect(view(page).getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
   expect((await writes(page))[1]).toEqual(first);
   expect(
@@ -559,9 +579,9 @@ test('a definite barcode rejection remains editable after remount and a correcte
   }, barcode);
   await restoreRoute(page, `/catalog/${f.sku}?dialog=attributes&template=product&target=${f.sku}`);
   await view(page).getByLabel('商品条码', { exact: true }).fill(barcode);
-  await view(page).getByRole('button', { name: '保存', exact: true }).click();
+  await view(page).getByRole('button', { name: '申请批准', exact: true }).click();
   await view(page).getByRole('button', { name: '仅批准本次', exact: true }).click();
-  await expect(view(page).getByText('已批准本次变更，请提交保存。')).toBeVisible();
+  await expect(view(page).getByText('已批准，尚未执行')).toBeVisible();
   await view(page).getByRole('button', { name: '保存', exact: true }).click();
   await expect(view(page).getByText('该条码已被其他商品使用。')).toBeVisible();
   await expect(view(page).getByLabel('商品条码', { exact: true })).toBeEnabled();
@@ -589,9 +609,9 @@ test('a definite barcode rejection remains editable after remount and a correcte
   await view(page)
     .getByLabel('商品条码', { exact: true })
     .fill(barcode + '-CORRECTED');
-  await view(page).getByRole('button', { name: '保存', exact: true }).click();
+  await view(page).getByRole('button', { name: '申请批准', exact: true }).click();
   await view(page).getByRole('button', { name: '仅批准本次', exact: true }).click();
-  await expect(view(page).getByText('已批准本次变更，请提交保存。')).toBeVisible();
+  await expect(view(page).getByText('已批准，尚未执行')).toBeVisible();
   await view(page).getByRole('button', { name: '保存', exact: true }).click();
   await expect(view(page).getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
   const attempts = (await writes(page)).filter(
@@ -628,10 +648,11 @@ test('host credential switching at dispatch rejects the old UI command before an
 }) => {
   await page.goto(origin);
   await expect(view(page).getByRole('heading', { name: '我的物品', exact: true })).toBeVisible();
-  await restoreRoute(page, '/catalog/manage?dialog=catalog');
+  await view(page).getByRole('link', { name: '商品目录', exact: true }).first().click();
+  await view(page).getByRole('button', { name: '新增商品', exact: true }).first().click();
   const name = '禁止跨家庭误写-' + Date.now();
   await view(page).getByLabel('名称', { exact: true }).fill(name);
-  await expect(view(page).getByRole('button', { name: '保存', exact: true })).toBeEnabled();
+  await expect(view(page).getByRole('button', { name: '申请批准', exact: true })).toBeEnabled();
   await page.evaluate(() => {
     const h = (window as any).host;
     const rpc = h.rpc.bind(h);
@@ -643,7 +664,7 @@ test('host credential switching at dispatch rejects the old UI command before an
       return result;
     };
   });
-  await view(page).getByRole('button', { name: '保存', exact: true }).click();
+  await view(page).getByRole('button', { name: '申请批准', exact: true }).click();
   await expect.poll(() => page.evaluate(() => (window as any).host.uiWriteResults.length)).toBe(1);
   expect(await page.evaluate(() => (window as any).host.uiWriteResults[0])).toMatchObject({
     isError: true,
@@ -825,17 +846,18 @@ test('Ant Design policy card confirms only the rule and intake keeps a new produ
     return { branch, id: result.structuredContent.proposal_id };
   }, branchName);
   await restoreRoute(page, '/items');
+  await showProposal(page, proposal.id);
   await expect(view(page).getByText('长期分类规则', { exact: true })).toBeVisible();
   await expect(view(page).getByText('本次验收的食品', { exact: true })).toBeVisible();
   await view(page).getByRole('button', { name: '保存为长期规则', exact: true }).click();
   await expect(view(page).getByText('长期分类规则', { exact: true })).toHaveCount(0);
   const productName = '原子新商品 ' + f.sku.slice(-6);
   await restoreRoute(page, '/items?dialog=intake');
-  await view(page).getByRole('button', { name: '创建新商品', exact: true }).click();
-  await view(page).getByLabel('新商品名称', { exact: true }).fill(productName);
+  await choose(view(page), '选择商品', '创建新商品');
+  await view(page).getByLabel('商品名称', { exact: true }).fill(productName);
   await choose(view(page), '商品分类', branchName);
-  await view(page).getByLabel('归类依据', { exact: true }).fill('食品分支允许直接挂商品');
-  await view(page).getByLabel('入库件数', { exact: true }).fill('2');
+  await view(page).getByLabel('归类理由', { exact: true }).fill('食品分支允许直接挂商品');
+  await view(page).getByLabel('件数', { exact: true }).fill('2');
   const count = () =>
     page.evaluate(
       async (name) =>
@@ -882,7 +904,7 @@ test('product v2 shelf life remains versioned when edited in the plugin', async 
   await restoreRoute(page, `/catalog/${f.sku}?dialog=attributes&template=product&target=${f.sku}`);
   await expect(view(page).getByLabel('未开封保质天数', { exact: true })).toHaveValue('15');
   await view(page).getByLabel('未开封保质天数', { exact: true }).fill('16');
-  await view(page).getByRole('button', { name: '保存', exact: true }).click();
+  await view(page).getByRole('button', { name: '申请批准', exact: true }).click();
   await view(page).getByRole('button', { name: '仅批准本次', exact: true }).click();
   await view(page).getByRole('button', { name: '保存', exact: true }).click();
   await expect
@@ -925,7 +947,7 @@ test('v2 note editing fetches the full body and writes a target after remount', 
   expect(note).not.toHaveProperty('body');
   await restoreRoute(page, `/items/${f.id}`);
   await view(page).getByRole('button', { name: '编辑笔记', exact: true }).click();
-  const input = view(page).getByLabel('笔记内容', { exact: true });
+  const input = view(page).getByRole('dialog').getByLabel('内容', { exact: true });
   await expect(input).toHaveValue(body);
   expect(
     await page.evaluate(() => (window as any).host.calls.some((c: any) => c.name === 'get_note')),
@@ -948,8 +970,15 @@ test('personal restock defaults are visible, reversible and scoped to this widge
   page,
 }) => {
   const f = await fixture(page);
+  await page.setViewportSize({ width: 390, height: 844 });
   await restoreRoute(page, '/settings');
   const ui = view(page);
+  await expect(ui.getByRole('button', { name: '新增补货习惯' })).toBeEnabled();
+  await expect(ui.getByRole('button', { name: /待核对事项/ })).toHaveCount(0);
+  await page.screenshot({
+    path: 'output/playwright/type-cloud-pages/plugin-settings-390.png',
+    animations: 'disabled',
+  });
   await ui.getByRole('button', { name: '新增补货习惯' }).click();
   const alias = '老地方' + f.sku.slice(-6);
   await ui.getByLabel('补货简称').fill(alias);
@@ -957,8 +986,13 @@ test('personal restock defaults are visible, reversible and scoped to this widge
   await ui.getByRole('option', { name: f.name, exact: true }).click();
   await ui.getByRole('combobox', { name: '常用位置', exact: true }).fill(f.name);
   await ui.getByRole('option', { name: f.name + '书房', exact: true }).click();
-  await ui.getByRole('button', { name: '保存偏好' }).click();
-  await expect(ui.getByText('已保存个人偏好')).toBeVisible();
+  await expect(ui.getByRole('dialog', { name: '新增补货习惯' })).toBeVisible();
+  await page.screenshot({
+    path: 'output/playwright/type-cloud-pages/plugin-habit-390.png',
+    animations: 'disabled',
+  });
+  await ui.getByRole('button', { name: '保存', exact: true }).click();
+  await expect(ui.getByRole('status').filter({ hasText: '已保存' })).toBeVisible();
   const prefs = () =>
     page.evaluate(
       async (alias) =>
@@ -971,11 +1005,20 @@ test('personal restock defaults are visible, reversible and scoped to this widge
   ]);
   await page.screenshot({ path: 'output/fix-verification/personal-settings.png' });
   await ui
-    .getByText(alias, { exact: true })
-    .locator('..')
-    .getByRole('button', { name: '移除偏好' })
+    .getByRole('listitem')
+    .filter({ hasText: alias })
+    .getByRole('button', { name: '移除', exact: true })
     .click();
   await expect.poll(prefs).toEqual([]);
+  await expect(ui.getByRole('listitem').filter({ hasText: alias })).toHaveCount(0);
+  await page.evaluate(() => {
+    (window as any).host.readonly = true;
+  });
+  await restoreRoute(page, '/settings');
+  await expect(ui.getByRole('heading', { name: '设置', exact: true })).toBeVisible();
+  await expect(ui.getByText('只读', { exact: true })).toBeVisible();
+  await expect(ui.getByRole('button', { name: '新增补货习惯' })).toHaveCount(0);
+  await expect(ui.getByRole('button', { name: '刷新库存' })).toBeEnabled();
 });
 test('one-time approval shows individual quantities and submits one exact batch', async ({
   page,
@@ -1026,17 +1069,20 @@ test('one-time approval shows individual quantities and submits one exact batch'
   }, f);
   expect(id).toBeTruthy();
   await restoreRoute(page, '/');
+  await showProposal(page, id);
   const ui = view(page);
-  await expect(ui.getByText(/每件 200 mL/).last()).toBeVisible();
-  await expect(ui.getByText(/每件 300 mL/).last()).toBeVisible();
-  await expect(ui.getByText(/保质期 2026-12-16/).last()).toBeVisible();
-  await expect(ui.getByText(/计划吃完 2026-12-18/).last()).toBeVisible();
+  await expect(ui.getByText('仅本次', { exact: true })).toBeVisible();
+  await expect(ui.getByText(/每件剩余 200 mL/).last()).toBeVisible();
+  await expect(ui.getByText(/每件剩余 300 mL/).last()).toBeVisible();
+  await expect(ui.getByText(/使用期限 2026-12-16/).last()).toBeVisible();
+  await expect(ui.getByText(/计划吃完日期 2026-12-18/).last()).toBeVisible();
   await page.screenshot({ path: 'output/fix-verification/approval-card.png' });
   await page.evaluate(() => {
     (window as any).host.loseWrite = true;
   });
-  await ui.getByRole('button', { name: '仅本次批准并入库 2 件' }).last().click();
-  await expect(ui.getByText('已入库 2 件，手机可按本次入库打印。')).toBeVisible();
+  await expect(ui.getByText('× 2 件', { exact: true })).toBeVisible();
+  await ui.getByRole('button', { name: '批准并入库', exact: true }).click();
+  await expect(ui.getByText('已入库 2 件', { exact: true })).toBeVisible();
   expect(
     await page.evaluate(() =>
       (window as any).host.calls.some((c: any) => c.name === 'get_catalog_policy'),
@@ -1067,14 +1113,17 @@ test('new product with no applicable rule can be approved and stocked directly f
   }, branchName);
   await restoreRoute(page, '/items?dialog=intake');
   const ui = view(page);
-  await ui.getByRole('button', { name: '创建新商品', exact: true }).click();
-  await ui.getByLabel('新商品名称', { exact: true }).fill('本次试用酸奶 ' + f.sku.slice(-6));
+  await choose(ui, '选择商品', '创建新商品');
+  await ui.getByLabel('商品名称', { exact: true }).fill('本次试用酸奶 ' + f.sku.slice(-6));
   await choose(ui, '商品分类', branchName);
-  await ui.getByLabel('归类依据', { exact: true }).fill('本次食品下新增酸奶');
-  await ui.getByLabel('入库件数', { exact: true }).fill('2');
+  await ui.getByLabel('归类理由', { exact: true }).fill('本次食品下新增酸奶');
+  await ui.getByLabel('件数', { exact: true }).fill('2');
   await ui.getByRole('button', { name: '核对入库信息', exact: true }).click();
-  await ui.getByRole('button', { name: '确认入库', exact: true }).click();
-  await ui.getByRole('button', { name: '仅本次批准并入库 2 件' }).click();
+  await ui.getByRole('button', { name: '申请批准', exact: true }).click();
+  const approval = ui.getByRole('region', { name: '核对待批准的内容' });
+  await expect(approval.getByText('仅本次', { exact: true })).toBeVisible();
+  await expect(approval.getByText('× 2 件', { exact: true })).toBeVisible();
+  await approval.getByRole('button', { name: '批准并入库', exact: true }).click();
   await expect(ui.getByRole('dialog', { name: /^(?!物品详情$)/ })).toHaveCount(0);
   await expect
     .poll(() =>
@@ -1088,4 +1137,37 @@ test('new product with no applicable rule can be approved and stocked directly f
   expect(
     (await writes(page)).filter((r: any) => r.arguments.operation === 'commit_intake'),
   ).toHaveLength(1);
+});
+
+test('a location and a batch never become the single item quoted to the host', async ({ page }) => {
+  const f = await fixture(page);
+  await page.evaluate(async ({ id, place }) => {
+    const h = (window as any).host;
+    const result = await h.call('move_item', {
+      item_id: id,
+      parent_id: place,
+      expected_revisions: { [id]: 1 },
+      idempotency_key: crypto.randomUUID(),
+    });
+    if (result.isError) throw new Error('Unable to move the fixture item');
+  }, f);
+  await restoreRoute(page, '/places/' + f.place);
+  const ui = view(page);
+  const selection = () => page.evaluate(() => (window as any).host.context?.selection ?? null);
+  await expect(ui.getByRole('heading', { name: f.name + '书房' })).toBeVisible();
+  await expect.poll(selection).toBeNull();
+  await ui.getByRole('button', { name: '选择', exact: true }).click();
+  await ui.getByRole('checkbox', { name: '选择 ' + f.name, exact: true }).check();
+  await expect(ui.getByText('已选 1 件', { exact: true })).toBeVisible();
+  await expect(ui.getByRole('button', { name: '打印', exact: true })).toHaveCount(0);
+  await expect.poll(selection).toBeNull();
+  await ui.getByRole('button', { name: '取消选择' }).click();
+  await ui
+    .getByRole('main')
+    .getByRole('link', { name: new RegExp(f.name) })
+    .click();
+  await expect.poll(selection).toMatchObject({ kind: 'ITEM', id: f.id });
+  await ui.getByRole('link', { name: '返回当前位置' }).click();
+  await expect(ui.getByRole('heading', { name: f.name + '书房' })).toBeVisible();
+  await expect.poll(selection).toBeNull();
 });

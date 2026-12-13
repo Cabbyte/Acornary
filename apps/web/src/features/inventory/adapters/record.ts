@@ -1,3 +1,5 @@
+import { reminderDate } from '../../../../../../packages/domain/src/reminders.js';
+import { dateParts, expiryLabel } from './dates.js';
 import { derivedAvailability } from '../../../../../../packages/contracts/src/semantics.js';
 import type {
   AttributeBindingV2,
@@ -26,6 +28,7 @@ export interface ItemAdaptContext {
   catalogName?: string;
   profile?: Profile | null;
   location?: ItemLocationView;
+  timezone?: string;
 }
 
 type StatusView = { label: string; tone: Tone };
@@ -54,8 +57,6 @@ const recordValue = (value: unknown): Record<string, unknown> | null =>
 
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === 'string') : [];
-
-const dateOnly = (value: string): boolean => /^\d{4}-\d{2}-\d{2}$/.test(value);
 
 export function adaptBinding(binding: AttributeBindingV2 | Attribute): AttributeBindingV2 {
   const rawStatus = 'status' in binding ? binding.status : 'KNOWN';
@@ -141,7 +142,11 @@ const statusFor = (
   return state === 'ACTIVE' ? LIFECYCLE_STATUS.ACTIVE : { label: '未记录', tone: 'neutral' };
 };
 
-const factsFor = (attributes: readonly AttributeBindingV2[]): FactView[] => {
+const factsFor = (
+  attributes: readonly AttributeBindingV2[],
+  timezone?: string,
+  next?: DateFact | null,
+): FactView[] => {
   const facts: FactView[] = [];
   const contents = bindingValues(attributes, 'contents');
   const remaining = recordValue(contents?.remaining);
@@ -149,7 +154,9 @@ const factsFor = (attributes: readonly AttributeBindingV2[]): FactView[] => {
   const remainingUnit = textValue(remaining?.unit);
   if (remainingValue && remainingUnit) {
     const amount =
-      remainingUnit === 'percent' ? `${remainingValue}%` : `${remainingValue} ${remainingUnit}`;
+      remainingUnit === 'percent'
+        ? `${remainingValue}%`
+        : `${remainingValue} ${remainingUnit === 'count' ? '份' : remainingUnit}`;
     facts.push({
       kind: 'remaining',
       label: '剩余',
@@ -165,10 +172,27 @@ const factsFor = (attributes: readonly AttributeBindingV2[]): FactView[] => {
   const lifecycle = bindingValues(attributes, 'lifecycle');
   const expiry = recordValue(lifecycle?.expiry);
   const expiryDate = textValue(expiry?.date);
-  if (expiryDate && dateOnly(expiryDate)) {
+  const opening = recordValue(lifecycle?.opening);
+  if (opening?.state === 'OPENED' || opening?.state === 'SEALED') {
+    facts.push({
+      kind: 'opening',
+      label: '开封状态',
+      value: opening.state === 'OPENED' ? '已开封' : '未开封',
+      priority: 2,
+      source: {
+        templateId: 'lifecycle',
+        path: 'opening.state',
+        version: bindingVersion(attributes, 'lifecycle'),
+      },
+    });
+  }
+  if (expiryDate && dateParts(expiryDate)) {
+    const kind = expiry?.date_kind;
     facts.push({
       kind: 'expiry',
-      label: '到期',
+      dateKind:
+        kind === 'USE_BY' || kind === 'ESTIMATED' || kind === 'BEST_BEFORE' ? kind : 'UNKNOWN',
+      label: expiryLabel(kind),
       value: expiryDate,
       priority: 0,
       source: {
@@ -176,6 +200,44 @@ const factsFor = (attributes: readonly AttributeBindingV2[]): FactView[] => {
         path: 'expiry.date',
         version: bindingVersion(attributes, 'lifecycle'),
       },
+    });
+  }
+  // The original date and the opening window may both apply. Keep their bases separate.
+  if (timezone && opening?.state === 'OPENED' && opening.opened_at && expiry?.after_opening_days) {
+    try {
+      const { date } = reminderDate(
+        { opening, expiry: { after_opening_days: expiry.after_opening_days } },
+        timezone,
+      );
+      if (date && dateParts(date))
+        facts.push({
+          kind: 'deadline',
+          dateKind: 'OPENING',
+          label: '开封后期限',
+          value: date,
+          priority: 0,
+          source: {
+            templateId: 'lifecycle',
+            path: 'expiry.after_opening_days',
+            version: bindingVersion(attributes, 'lifecycle'),
+          },
+        });
+    } catch {
+      // An invalid timezone or timestamp must not invent a household calendar day.
+    }
+  }
+  if (
+    next?.source === 'DEADLINE' &&
+    next.state !== 'COMPLETED' &&
+    !next.completed_on &&
+    dateParts(next.due_on)
+  ) {
+    facts.push({
+      kind: 'deadline',
+      dateKind: 'DEADLINE',
+      label: next.label,
+      value: next.due_on,
+      priority: 0,
     });
   }
   return facts.sort((left, right) => left.priority - right.priority);
@@ -218,7 +280,7 @@ export function adaptItem(
   const subtitle = subtitleFor(attributes);
   const location: ItemLocationView = context.location
     ? { id: context.location.id, path: [...context.location.path], label: context.location.label }
-    : { id: record.parent_id, path: [], label: '未记录位置' };
+    : { id: record.parent_id, path: [], label: '未指定位置' };
   return {
     id: record.id,
     skuId: record.catalog_node_id,
@@ -231,7 +293,10 @@ export function adaptItem(
       attributes,
       (record as { derived_availability?: unknown }).derived_availability,
     ),
-    facts: factsFor(attributes),
+    terminal: ['CONSUMED', 'DISPOSED', 'LOST', 'ARCHIVED'].includes(
+      textValue(bindingValues(attributes, 'lifecycle')?.state) ?? '',
+    ),
+    facts: factsFor(attributes, context.timezone, v2.next_date),
     attention: attentionFor(record as { next_date?: DateFact | null }, attributes),
     revision: record.revision,
     updatedAt: textValue(timestamps.updated_at) ?? textValue(timestamps.created_at) ?? '',

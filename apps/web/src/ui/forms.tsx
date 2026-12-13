@@ -1,9 +1,13 @@
+import { itemCodes } from '../features/items/selectors/items';
 import { CatalogReview } from './catalog-review';
-import { Card, Descriptions } from 'antd';
+import { Card, Descriptions, Dropdown } from 'antd';
+import { Icon } from './icons/Icon';
+import { ItemCode } from './ItemCode';
+import { useLocation, useNavigate } from '@tanstack/react-router';
 import { CalendarInput } from './inputs';
 import { Form, Input, Select, TreeSelect, App } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
-import { Sheet, Field } from './primitives';
+import { Sheet, Field, Button } from './primitives';
 import { AttributeEditor } from '../features/writes/AttributeEditor';
 import { ConsumeSheet } from '../features/writes/ConsumeSheet';
 import { MoveSheet } from '../features/writes/MoveSheet';
@@ -20,6 +24,7 @@ import writeStyles from '../features/writes/WriteSheet.module.css';
 import { draftSchema } from '../lib/draft';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Decimal } from 'decimal.js';
+import { subtract } from '../../../../packages/domain/src/index';
 import {
   templateFor,
   type Operation,
@@ -29,15 +34,15 @@ import {
   ancestors,
   attr,
   isContainer,
+  isTerminal,
   itemName,
-  locationName,
   type WriteResult,
 } from '../../../../packages/contracts/src/web';
 import { useInventory } from '../lib/inventory';
 import { useSession } from '../lib/session';
 import { ApiError, write, read } from '../lib/api';
 import { persist, stored } from '../lib/storage';
-import { amount, itemTitle, label, remaining } from '../lib/presentation';
+import { label, remaining } from '../lib/presentation';
 import {
   changes,
   correctionFields,
@@ -50,7 +55,15 @@ import {
 import { Notice } from './components';
 import { consumptionError, fullPath, specification } from '../lib/browse';
 import { moveValidation } from '../lib/workbench';
+import {
+  intakeDateLabel,
+  intakeProduct,
+  reachesZero,
+  validIntakeCount,
+  needsIntakeReview,
+} from '../features/writes/intake-entry';
 import { repairIntakeLocation } from '../features/writes/intake-draft';
+import { writeRecovery } from '../features/writes/write-recovery';
 export interface Action {
   kind: string;
   target?: string;
@@ -78,13 +91,13 @@ const titles: Record<string, string> = {
   edit: '编辑物品',
   intake: '入库',
   consume: '记录消耗',
-  finish: '确认整件用完',
+  finish: '整件用完',
   open: '记录开封',
   move: '移动位置',
   rename: '修改名称',
   attributes: '编辑资料',
   correct: '纠正记录',
-  note: '文字笔记',
+  note: '笔记',
   place: '新建位置',
   catalog: '创建目录',
 };
@@ -101,12 +114,20 @@ export function ActionSheet({
   const { data, refresh, stale } = useInventory();
   const client = useQueryClient();
   const profileEnabled = useFeature('profile_capabilities');
-  const { modal } = App.useApp();
+  const { modal, message } = App.useApp();
+  const location = useLocation();
+  const navigate = useNavigate();
   const { session, online } = useSession();
   const productOptions = useMemo(
     () =>
       data.catalog
-        .filter((c) => c.kind === 'SKU' && c.id !== data.container_catalog_id)
+        .filter(
+          (c) =>
+            c.kind === 'SKU' &&
+            c.id !== data.container_catalog_id &&
+            c.record_state !== 'VOID' &&
+            !c.one_off,
+        )
         .map((c) => {
           const product = attr(c, 'product');
           const details = [product?.brand, specification(c), ...(product?.barcodes ?? [])]
@@ -124,11 +145,14 @@ export function ActionSheet({
   const item = data.items.find((i) => i.id === action.target),
     catalog = data.catalog.find((c) => c.id === action.target);
   const target = item ?? catalog;
-  const actionTitle =
-    action.kind === 'rename' && catalog?.kind === 'SKU'
+  const createCategory = action.kind === 'catalog' && action.from === 'group';
+  const actionTitle = createCategory
+    ? '新增分类'
+    : action.kind === 'rename' && catalog?.kind === 'SKU'
       ? '编辑商品定义'
       : (titles[action.kind] ?? '编辑');
   const moveIds = action.ids?.split(',').filter(Boolean) ?? (item ? [item.id] : []);
+  const codes = useMemo(() => itemCodes(data.items), [data.items]);
   const movingItems = data.items.filter((i) => moveIds.includes(i.id));
   const moving = action.kind === 'move' && movingItems.length > 0;
   const template = action.template ?? 'lifecycle';
@@ -152,24 +176,28 @@ export function ActionSheet({
         ? { ...attr(target, 'lifecycle'), content: attr(target, 'contents') }
         : attr(target, template)
       : {};
-  const draftKey = `${session.cache_key}:draft:${action.kind}:${action.target ?? ''}:${template}:${action.note ?? ''}:${action.ids ?? ''}:${action.parent ?? ''}`;
+  const draftKey = `${session.cache_key}:draft:${action.kind}:${action.target ?? ''}:${template}:${action.note ?? ''}:${action.ids ?? ''}:${action.parent ?? ''}${createCategory ? ':group' : ''}`;
   const [draft, setDraft] = useState<Draft>();
+  const [restoreFailed, setRestoreFailed] = useState(false);
+  const [readVersion, setReadVersion] = useState(0);
   const [error, setError] = useState('');
   const [requestId, setRequestId] = useState<string>();
   const [errorDetails, setErrorDetails] = useState<any>();
   const [storageError, setStorageError] = useState('');
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
-  const [review, setReview] = useState(false);
+  const [review, setReview] = useState<{ attempt: Attempt; exception: boolean }>();
   const reviewRef = useRef<HTMLElement>(null);
+  const awaitingReview =
+    !!draft?.proposalId && !draft.result && !draft.attempt?.payload.approval_id;
   useEffect(() => {
-    if (!review || action.kind !== 'intake') return;
+    if (!awaitingReview && (!review || action.kind !== 'intake')) return;
     const frame = requestAnimationFrame(() => {
       reviewRef.current?.focus({ preventScroll: true });
       reviewRef.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
     });
     return () => cancelAnimationFrame(frame);
-  }, [review, action.kind]);
+  }, [review, action.kind, awaitingReview]);
   const [conflict, setConflict] = useState(false);
   const [done, setDone] = useState(false);
   useEffect(() => {
@@ -194,13 +222,23 @@ export function ActionSheet({
         action.parent ??
         '',
       count: '1',
+      ...(action.kind === 'intake'
+        ? {
+            newProduct: productOptions.length ? 'false' : 'true',
+            newCategory: data.catalog.some(
+              (node) => node.kind === 'GROUP' && node.record_state !== 'VOID',
+            )
+              ? 'false'
+              : 'true',
+          }
+        : {}),
       opening: '',
       expiry: '',
       expiry_kind: '',
       quantity: '',
       unit: 'mL',
       accuracy: '',
-      kind: 'SKU',
+      kind: createCategory ? 'GROUP' : 'SKU',
       profile: catalog?.profile ?? '',
       title: '',
       body: '',
@@ -215,12 +253,14 @@ export function ActionSheet({
       data.items.filter((i) => selected.includes(i.id)).map((i) => [i.id, i.revision]),
     );
     if (target) revisions[target.id] = target.revision;
+    // A failed read must never turn into a fresh draft that overwrites the last request.
     void stored<Draft>(draftKey)
-      .catch(() => {
-        if (!cancelled) setStorageError('无法保存本地草稿，请保持此页面打开。');
-        return undefined;
-      })
       .then(async (saved) => {
+        if (cancelled) return;
+        if (saved !== undefined && !draftSchema.safeParse(saved).success) {
+          setError('保存的草稿无法安全恢复。请保留此记录并在松仓网站核对操作结果。');
+          return;
+        }
         if (!saved && (action.kind === 'note' || action.kind === 'edit') && action.note) {
           try {
             const note = toNoteView(await read<NoteV2>('get_note', { note_id: action.note }));
@@ -234,10 +274,16 @@ export function ActionSheet({
           }
         }
         if (!cancelled) {
-          if (saved && !draftSchema.safeParse(saved).success) {
-            setError('保存的草稿无法安全恢复。请保留此记录并在松仓网站核对操作结果。');
-            return;
+          if (saved && action.kind === 'intake' && !saved.attempt && !saved.result) {
+            // Older empty-household drafts had no usable picker. Keep every entered field.
+            if (!productOptions.length && !saved.values.sku) saved.values.newProduct = 'true';
+            if (
+              !saved.values.productParent &&
+              !data.catalog.some((node) => node.kind === 'GROUP' && node.record_state !== 'VOID')
+            )
+              saved.values.newCategory = 'true';
           }
+          savedDraft.current = saved;
           setDraft(
             (saved && action.kind === 'intake' && catalog
               ? repairIntakeLocation(saved, catalog.parent_id)
@@ -250,91 +296,209 @@ export function ActionSheet({
           );
         }
       })
-      .catch((err) => {
-        if (!cancelled) setError(err instanceof Error ? err.message : '草稿恢复失败');
+      .catch(() => {
+        if (!cancelled) setRestoreFailed(true);
       });
     return () => {
       cancelled = true;
     };
-  }, [draftKey, target?.id]);
+  }, [draftKey, target?.id, readVersion]);
+  const savedDraft = useRef<Draft | undefined>(undefined);
+  const pendingSave = useRef<Promise<void>>(Promise.resolve());
+  function saveDraft(value: Draft | undefined) {
+    // Serialize autosaves, dispatch checkpoints and deletion, even on slow local storage.
+    const save = pendingSave.current.catch(() => {}).then(() => persist(draftKey, value));
+    pendingSave.current = save;
+    return save
+      .then(() => {
+        savedDraft.current = value;
+        if (pendingSave.current === save) setStorageError('');
+      })
+      .catch((err) => {
+        if (pendingSave.current === save)
+          setStorageError(value?.result ? '回执未保存，请刷新结果' : '草稿未保存');
+        throw err;
+      });
+  }
   useEffect(() => {
-    if (draft && !done)
-      void persist(draftKey, draft).catch(() =>
-        setStorageError('草稿未能写入本地；关闭页面可能丢失输入。'),
-      );
+    // Requests and receipts are checkpointed explicitly in submit(), not by this autosave.
+    if (draft && !done && !draft.attempt && !draft.result && session.can_write !== false)
+      void saveDraft(draft).catch(() => {});
   }, [draft, draftKey, done]);
   const set = (key: string, value: string) => {
-    setDraft((d) => (d ? { ...d, values: { ...d.values, [key]: value } } : d));
-    setReview(false);
+    setDraft((d) =>
+      d && !d.attempt && !d.result
+        ? {
+            ...d,
+            values: { ...d.values, [key]: value },
+          }
+        : d,
+    );
+    setReview(undefined);
     setError('');
     setErrorDetails(undefined);
   };
   const values = draft?.values ?? {};
   const dirty = !!draft && JSON.stringify(draft.values) !== JSON.stringify(draft.original);
-  const closeGuardOpen = useRef(false);
-  const requestClose = () => {
+  const draftMessageKey = 'write-draft';
+  useEffect(() => {
+    message.destroy(draftMessageKey);
+  }, [draftKey]);
+
+  const requestClose = async () => {
     if (lock.current) return;
-    if (!dirty && !draft?.attempt && !draft?.result) {
+    if (!draft || (!dirty && !draft.attempt && !draft.result)) {
       onClose();
       return;
     }
-    if (closeGuardOpen.current) return;
-    closeGuardOpen.current = true;
+    // Never dismiss before the latest edit, request or receipt has reached local storage.
+    if (savedDraft.current !== draft) {
+      lock.current = true;
+      setBusy(true);
+      try {
+        await pendingSave.current.catch(() => {});
+        if (savedDraft.current !== draft) await saveDraft(draft);
+      } catch {
+        return;
+      } finally {
+        lock.current = false;
+        setBusy(false);
+      }
+    }
+    onClose();
+    const scope = session.host === 'mcp' ? '当前卡片' : '此浏览器';
+    const approved = !!draft.attempt?.payload.approval_id;
+    const status = draft.result
+      ? '已保存'
+      : approved
+        ? '已批准，尚未执行'
+        : awaitingReview
+          ? '等待批准'
+          : draft.attempt
+            ? '结果待核对'
+            : '草稿已存到' + scope;
+    const resume = draft.result
+      ? '查看结果'
+      : approved
+        ? '继续保存'
+        : awaitingReview
+          ? '查看申请'
+          : draft.attempt
+            ? '核对结果'
+            : '继续编辑';
+    void message.open({
+      key: draftMessageKey,
+      type: draft.attempt && !draft.result ? 'info' : 'success',
+      duration: 5,
+      content: (
+        <>
+          {status}
+          <Button
+            variant="quiet"
+            onClick={() => {
+              message.destroy(draftMessageKey);
+              void navigate({
+                to: location.pathname,
+                search: Object.fromEntries(new URLSearchParams(location.searchStr)),
+              });
+            }}
+          >
+            {resume}
+          </Button>
+        </>
+      ),
+    });
+  };
+  const discardDraft = () => {
+    if (!draft || draft.attempt || draft.result || lock.current) return;
     modal.confirm({
-      title: '关闭并保留草稿？',
-      content: '输入和待确认的操作会保留。再次打开同一操作可继续。',
-      okText: '保留草稿并关闭',
+      title: '放弃草稿？',
+      okText: '放弃草稿',
+      okButtonProps: { danger: true },
       cancelText: '继续编辑',
-      onOk: onClose,
-      afterClose: () => {
-        closeGuardOpen.current = false;
+      onOk: async () => {
+        try {
+          await saveDraft(undefined);
+        } catch {
+          setStorageError('无法清除草稿，请重试');
+          return;
+        }
+        onClose();
       },
     });
   };
   useEffect(() => {
-    if (!dirty && !draft?.attempt) return;
+    if (!draft || done || (!dirty && !draft.attempt)) return;
     const guard = (event: BeforeUnloadEvent) => {
+      if (savedDraft.current === draft) return;
       event.preventDefault();
       event.returnValue = '';
     };
     window.addEventListener('beforeunload', guard);
     return () => window.removeEventListener('beforeunload', guard);
-  }, [dirty, draft?.attempt]);
-  const selectedProduct = data.catalog.find((c) => c.id === values.sku);
+  }, [dirty, draft, done]);
+  const selectedProduct =
+    values.newProduct === 'true'
+      ? undefined
+      : data.catalog.find(
+          (c) =>
+            c.id === values.sku &&
+            c.kind === 'SKU' &&
+            c.id !== data.container_catalog_id &&
+            c.record_state !== 'VOID' &&
+            !c.one_off,
+        );
   const intakeCapabilities = {
     opening: supportsCapability(selectedProduct, 'lifecycle.opening', profileEnabled),
     expiry: supportsCapability(selectedProduct, 'lifecycle.expiry', profileEnabled),
     contents: supportsCapability(selectedProduct, 'contents', profileEnabled),
   };
-  const core = action.kind === 'consume' || moving;
-  const currentAmount = item && attr(item, 'contents')?.remaining;
+  const incompatibleIntake =
+    action.kind === 'intake' &&
+    ((!!values.opening && !intakeCapabilities.opening) ||
+      (!!(values.expiry || values.expiry_kind) && !intakeCapabilities.expiry) ||
+      (!!values.quantity && !intakeCapabilities.contents));
+  const reviewIntake = action.kind === 'intake' && needsIntakeReview(values);
+  const contents = item && attr(item, 'contents');
+  const currentAmount = contents?.remaining;
+  const zero = action.kind === 'consume' && reachesZero(currentAmount?.value, values.amount);
+  // The service marks an exact decrement to zero as CONSUMED.
+  const finishing = action.kind === 'finish' || zero;
   const amountError =
     action.kind === 'consume' ? consumptionError(values.amount ?? '', currentAmount) : '';
-  const moveError = moving
-    ? values.destinationChosen !== 'true'
-      ? '请选择目标位置。'
-      : movingItems.length !== moveIds.length
-        ? '部分物品已不可用，请返回重新选择。'
-        : moveValidation(data, movingItems, values.parent ?? '')
-    : '';
+  const moveError =
+    action.kind === 'move'
+      ? values.destinationChosen !== 'true'
+        ? '请选择目标位置。'
+        : catalog
+          ? ''
+          : !moving || movingItems.length !== moveIds.length
+            ? '部分物品已不可用，请返回重新选择。'
+            : moveValidation(data, movingItems, values.parent ?? '')
+      : '';
   const kind = item ? 'ITEM' : 'CATALOG_NODE';
   const positions = data.items.filter(
-    (i) => isContainer(i) && (!item || !ancestors(i.id, data.items).some((p) => p.id === item.id)),
+    (i) =>
+      isContainer(i) &&
+      !isTerminal(i) &&
+      i.record_state !== 'VOID' &&
+      (!item || !ancestors(i.id, data.items).some((p) => p.id === item.id)),
   );
   const categories = data.catalog.filter(
     (c) =>
       c.kind === 'GROUP' &&
+      c.record_state !== 'VOID' &&
       (!catalog || !ancestors(c.id, data.catalog).some((p) => p.id === catalog.id)),
   );
   const selectParent = (isCatalog = false) => (
-    <Field label={isCatalog ? '所属分类' : '存放位置'}>
+    <Field label={isCatalog ? '所属分类' : '位置'}>
       <TreeSelect
         value={values.parent ?? ''}
         onChange={(value) => set('parent', value ?? '')}
         treeDefaultExpandAll
         treeDataSimpleMode
         treeData={[
-          { id: '', pId: null, value: '', title: isCatalog ? '顶层目录' : '暂不指定位置' },
+          { id: '', pId: null, value: '', title: isCatalog ? '顶层目录' : '未指定位置' },
           ...(isCatalog ? categories : positions).map((p) => ({
             id: p.id,
             pId: p.parent_id ?? '',
@@ -353,12 +517,21 @@ export function ActionSheet({
     const attribute = { template_id: template, template_version: templateVersion };
     switch (action.kind) {
       case 'intake': {
+        if (incompatibleIntake) throw new Error('请先核对这款商品不支持的资料。');
+        const product = intakeProduct(values);
+        if ('catalog_node_id' in product && !selectedProduct)
+          throw new Error('原商品已不可用，请重新选择。');
         if (
-          (values.opening && !intakeCapabilities.opening) ||
-          (values.expiry && !intakeCapabilities.expiry) ||
-          (values.quantity && !intakeCapabilities.contents)
+          'parent_id' in product &&
+          product.parent_id &&
+          !categories.some((c) => c.id === product.parent_id)
         )
-          throw new Error('所选商品不支持草稿中的可选资料，请重新核对商品能力。');
+          throw new Error('原分类已不可用，请重新选择。');
+        if (values.parent && !positions.some((i) => i.id === values.parent))
+          throw new Error('原位置已不可用，请重新选择或暂不指定。');
+        if (!validIntakeCount(values.count)) throw new Error('入库件数应为 1 至 100 之间的整数。');
+        if (values.expiry_kind && !values.expiry)
+          throw new Error('已选日期类型。请填写日期，或改回“未记录类型”。');
         operation = values.newProduct === 'true' ? 'commit_intake' : 'restock_items';
         const initial: unknown[] = [];
         const lifecycle = {
@@ -387,14 +560,7 @@ export function ActionSheet({
           policy_revision: Number(values.policyRevision ?? 0),
           lines: [
             {
-              product:
-                values.newProduct === 'true'
-                  ? {
-                      name: values.productName,
-                      parent_id: values.productParent,
-                      classification_reason: values.classificationReason,
-                    }
-                  : { catalog_node_id: values.sku },
+              product,
               instances: [
                 {
                   count: Number(values.count),
@@ -582,16 +748,18 @@ export function ActionSheet({
         ),
     });
     setDone(true);
-    await persist(draftKey, undefined).catch(() => {});
+    await saveDraft(undefined).catch(() => {});
     onSaved(result);
   }
   async function submit() {
+    let committedResult = false;
     if (session.can_write === false) {
       setError('当前连接只有读取权限。');
       return;
     }
     if (lock.current || !draft || !online || (stale && !draft.result) || conflict) return;
     if (!draft.attempt && !draft.result && (amountError || moveError)) return;
+    if (draft.proposalId && !draft.attempt?.payload.approval_id && !draft.result) return;
     lock.current = true;
     setBusy(true);
     setError('');
@@ -600,14 +768,20 @@ export function ActionSheet({
         await complete(draft.result);
         return;
       }
-      let attempt = draft.attempt ?? command();
-      let exception = false;
+      let attempt = draft.attempt ?? review?.attempt ?? command();
+      let exception = review?.exception ?? false;
       if (
         !draft.attempt &&
+        !review &&
         (attempt.operation === 'commit_intake' || attempt.operation === 'restock_items')
       ) {
         const context = await read<any>('get_intake_context', {
-          catalog_node_ids: [values.newProduct === 'true' ? values.productParent : values.sku],
+          catalog_node_ids:
+            values.newProduct === 'true'
+              ? values.newCategory === 'true'
+                ? []
+                : [values.productParent]
+              : [values.sku],
           location_ids: values.parent ? [values.parent] : [],
         });
         if (values.newProduct === 'true') {
@@ -616,7 +790,7 @@ export function ActionSheet({
             .reverse()
             .map((n) => context.rules.find((r: any) => r.branch_id === n.id))
             .find(Boolean);
-          exception = !rule?.allow_direct_products;
+          exception = values.newCategory === 'true' || !rule?.allow_direct_products;
         }
         const observed = Object.fromEntries(
           [...data.catalog, ...data.items].map((o) => [o.id, o.revision]),
@@ -636,6 +810,11 @@ export function ActionSheet({
             expected_revisions: context.expected_revisions,
           },
         };
+        // Review exactly the request shown, including the policy and revisions just read.
+        if (reviewIntake) {
+          setReview({ attempt, exception });
+          return;
+        }
       }
       const pending = {
         ...draft,
@@ -643,9 +822,20 @@ export function ActionSheet({
         intakeException:
           attempt.operation === 'commit_intake' && (exception || draft.intakeException),
       };
+      // Lock the fields only after local persistence has been confirmed.
+      try {
+        await saveDraft(pending);
+      } catch (e) {
+        if (draft.attempt) setStorageError('结果待核对，草稿未保存');
+        else
+          setStorageError(
+            e instanceof Error && e.message.includes('尚未发送')
+              ? e.message
+              : '草稿未保存，修改尚未发送',
+          );
+        return;
+      }
       setDraft(pending);
-      // Persist the exact key and payload before dispatch: even a reload after a lost response is a safe retry.
-      await persist(draftKey, pending);
       const needsGovernance =
         ['create_catalog_node', 'update_catalog_node', 'move_catalog_node'].includes(
           attempt.operation,
@@ -684,7 +874,7 @@ export function ActionSheet({
           )) as WriteResult & { proposal_id: string };
           const waiting = { ...pending, proposalId: proposal.proposal_id };
           setDraft(waiting);
-          await persist(draftKey, waiting);
+          await saveDraft(waiting).catch(() => setStorageError('申请已提交，草稿未保存'));
         }
         return;
       }
@@ -695,43 +885,48 @@ export function ActionSheet({
         session.user_id,
         session.cache_key,
       );
+      committedResult = true;
       const committed = { ...pending, result };
       setDraft(committed);
-      await persist(draftKey, committed);
+      // Keep the last confirmed request if the host cannot retain its receipt.
+      // Retrying after remount must reuse its original idempotency key.
+      await saveDraft(committed);
       await complete(result);
     } catch (err) {
+      if (draft.result || committedResult) {
+        setError('已保存，库存未刷新');
+        return;
+      }
       if (err instanceof ApiError) {
         setRequestId(err.request_id);
-        setErrorDetails(err.details);
-        if (err.code === 'REVISION_CONFLICT' || err.code === 'POLICY_CONFLICT') {
-          setConflict(true);
-          setDraft((d) =>
-            d
-              ? {
-                  ...d,
-                  attempt: undefined,
-                  proposalId: undefined,
-                  intakeException: undefined,
-                  idempotencyKey: crypto.randomUUID(),
-                }
-              : d,
+        const recovery = writeRecovery(err);
+        if (recovery === 'recover' || recovery === 'retry') {
+          // No candidate selection or editing while the outcome is uncertain.
+          setErrorDetails(undefined);
+          setError(
+            recovery === 'recover' ? '请求标识冲突，原请求已保留。请在动态核对结果。' : err.message,
           );
+          return;
+        }
+        setErrorDetails(err.details);
+        setReview(undefined);
+        setDraft((d) =>
+          d
+            ? {
+                ...d,
+                attempt: undefined,
+                proposalId: undefined,
+                intakeException: undefined,
+                idempotencyKey: crypto.randomUUID(),
+              }
+            : d,
+        );
+        if (recovery === 'review') {
+          setConflict(true);
           await refresh().catch(() => {});
           if (err.code === 'POLICY_CONFLICT')
             setErrorDetails(await read('get_catalog_policy', {}).catch(() => err.details));
-        } else if (err.status >= 400 && err.status < 500 && err.status !== 401)
-          setDraft((d) =>
-            d
-              ? {
-                  ...d,
-                  attempt: undefined,
-                  proposalId: undefined,
-                  intakeException: undefined,
-                  idempotencyKey: crypto.randomUUID(),
-                }
-              : d,
-          );
-        if (err.status >= 400 && err.status < 500 && err.status !== 401) setReview(false);
+        }
         setError(err.message);
       } else setError(err instanceof Error ? err.message : '无法保存，请重试。');
     } finally {
@@ -739,83 +934,114 @@ export function ActionSheet({
       setBusy(false);
     }
   }
-  function reviewOrSubmit() {
-    if (!draft) return;
-    if (action.kind === 'intake' && !review && !draft.attempt && !draft.result) {
-      try {
-        command();
-        setReview(true);
-      } catch (err) {
-        setError((err as Error).message);
-      }
-      return;
-    }
-    void submit();
-  }
-  const context = (
-    <>
-      {!core && (
-        <Notice>
-          {item
-            ? '这页只修改这一件实物，其他同款物品保持各自的记录。'
-            : catalog && action.kind !== 'intake'
-              ? '这里维护商品共有资料；每件实物的数量、位置和状态单独管理。'
-              : '保存前请核对商品、件数与位置。未填写的可选信息保留为未记录。'}
-        </Notice>
-      )}
-      {target && (
-        <Card className="card">
-          <h2>{item ? itemTitle(item, data) : catalog?.name}</h2>
-          <p>{item ? fullPath(item.parent_id, data) : '商品资料'}</p>
-          {core && item && (
-            <>
-              <p>{specification(data.catalog.find((c) => c.id === item.catalog_node_id))}</p>
-            </>
-          )}
-          {item && <p className="quantity">{remaining(item)}</p>}
-        </Card>
-      )}
-    </>
-  );
-  if (!draft)
+  if (!draft || restoreFailed)
     return (
-      <ProductionDrawer context={context} title={actionTitle} onClose={requestClose}>
-        <p role="status">{error || '正在恢复草稿…'}</p>
+      <ProductionDrawer title={actionTitle} onClose={requestClose}>
+        {restoreFailed ? (
+          <>
+            <Notice danger>暂时无法读取草稿</Notice>
+            <WriteButton
+              htmlType="button"
+              type="primary"
+              onClick={() => {
+                setRestoreFailed(false);
+                setReadVersion((version) => version + 1);
+              }}
+            >
+              重新读取草稿
+            </WriteButton>
+          </>
+        ) : (
+          <p role="status">{error || '正在恢复草稿…'}</p>
+        )}
       </ProductionDrawer>
     );
   let preview = '';
   try {
-    if (action.kind === 'consume' && currentAmount && values.amount && !amountError)
-      preview = amount(
-        new Decimal(currentAmount.value).minus(values.amount).toFixed(),
-        currentAmount.unit,
+    if (action.kind === 'consume' && currentAmount && values.amount && !amountError) {
+      const after = subtract(
+        currentAmount,
+        { value: values.amount, unit: currentAmount.unit },
+        contents.accuracy,
+        values.accuracy === 'MEASURED' || values.accuracy === 'ESTIMATED'
+          ? values.accuracy
+          : undefined,
       );
+      preview = after.remaining.value + ' ' + label(after.remaining.unit);
+      if (!zero && after.accuracy === 'ESTIMATED') preview = '约 ' + preview;
+    }
   } catch {
     /* Invalid input is handled on submit. */
   }
+  const itemRow = (record: (typeof movingItems)[number]) => {
+    const content = attr(record, 'contents');
+    const quantity = content?.remaining;
+    return (
+      <div className={writeStyles.item} key={record.id}>
+        <div className={writeStyles.itemName}>
+          <strong>{itemName(record, data)}</strong>
+          <ItemCode value={codes.get(record.id) ?? record.id.slice(-6)} />
+        </div>
+        {(action.kind === 'consume' || action.kind === 'finish') && quantity && (
+          <span className={writeStyles.remaining}>
+            剩余 {content.accuracy === 'ESTIMATED' && '约 '}
+            {quantity.value} {label(quantity.unit)}
+          </span>
+        )}
+        <p>{fullPath(record.parent_id, data)}</p>
+      </div>
+    );
+  };
+  const context =
+    awaitingReview || action.kind === 'intake' ? null : item && action.kind === 'edit' ? (
+      <p className={writeStyles.editContext}>
+        <ItemCode value={codes.get(item.id) ?? item.id.slice(-6)} />
+        <span>{fullPath(item.parent_id, data)}</span>
+      </p>
+    ) : movingItems.length > 1 ? (
+      <details className={writeStyles.details}>
+        <summary>{movingItems.length} 件物品</summary>
+        {movingItems.map(itemRow)}
+      </details>
+    ) : movingItems.length ? (
+      <section className={writeStyles.context}>{itemRow(movingItems[0])}</section>
+    ) : catalog ? (
+      <section className={writeStyles.context}>
+        <strong>{catalog.name}</strong>
+        {catalog.kind === 'SKU' && <p>修改将应用于所有同款物品</p>}
+      </section>
+    ) : null;
+  const title =
+    action.kind === 'attributes' ? (templateLabels[template] ?? '编辑资料') : actionTitle;
+  const intakeBlocked =
+    action.kind === 'intake' &&
+    (!validIntakeCount(values.count) || (values.newProduct !== 'true' && !selectedProduct));
+  const submitLabel = () => {
+    if (busy)
+      return reviewIntake && !review && !draft.attempt && !draft.result ? '正在核对…' : '正在保存…';
+    if (draft.result) return '刷新查看结果';
+    if (draft.attempt) return draft.attempt.payload.approval_id ? '保存' : '核对结果';
+    if (action.kind === 'intake') {
+      if (review) return review.exception ? '申请批准' : '确认入库';
+      if (reviewIntake) return '核对入库信息';
+      return validIntakeCount(values.count) ? `入库 ${values.count} 件` : '入库';
+    }
+    if (finishing)
+      return movingItems.length > 1 ? `确认用完 ${movingItems.length} 件` : '确认整件用完';
+    if (action.kind === 'consume') return '记录消耗';
+    if (moving) return movingItems.length > 1 ? `移动 ${movingItems.length} 件` : '移动';
+    if (action.kind === 'edit') return '保存修改';
+    if (action.kind === 'catalog' || catalog) return '申请批准';
+    return '保存';
+  };
   return (
     <ProductionDrawer
-      context={
-        <section className={writeStyles.context}>
-          <h3>
-            {item
-              ? itemTitle(item, data)
-              : (catalog?.name ?? (moving ? `${movingItems.length} 件物品` : '添加到家庭库存'))}
-          </h3>
-          {item && (
-            <>
-              <p>{fullPath(item.parent_id, data)}</p>
-              <p>{remaining(item)}</p>
-            </>
-          )}
-        </section>
-      }
+      context={context}
       title={
-        moving
-          ? `移动 ${movingItems.length} 件物品`
-          : action.kind === 'attributes'
-            ? (templateLabels[template] ?? '编辑资料')
-            : actionTitle
+        <span className={writeStyles.title}>
+          {title}
+          {!awaitingReview && <span aria-hidden="true">{data.household.name}</span>}
+        </span>
       }
       onClose={requestClose}
       busy={busy}
@@ -832,69 +1058,100 @@ export function ActionSheet({
             e.preventDefault();
             return;
           }
+          if (zero && e.target instanceof HTMLInputElement) {
+            e.preventDefault();
+            e.currentTarget
+              .querySelector<HTMLButtonElement>(`.${writeStyles.footer} button`)
+              ?.focus();
+            return;
+          }
           if (session.host === 'mcp' && e.target instanceof HTMLInputElement) {
             e.preventDefault();
-            if (e.currentTarget.reportValidity()) reviewOrSubmit();
+            if (e.currentTarget.reportValidity()) void submit();
           }
         }}
         onSubmit={(e) => {
           e.preventDefault();
-          reviewOrSubmit();
+          void submit();
         }}
       >
-        {catalog && action.kind !== 'intake' && (
-          <Notice>{catalog.name} · 商品共有资料的修改会应用于同款实物的展示。</Notice>
-        )}
-        {(!online || stale) && (
-          <>
-            <Notice>当前离线或连接不可用。输入已保留，恢复联网后请手动提交。</Notice>
-            {online && stale && !draft.result && (
-              <WriteButton
-                htmlType="button"
-                onClick={() => void refresh().catch(() => setError('连接仍不可用，输入已保留。'))}
-                type="default"
+        {!draft.result && !awaitingReview && (!online || stale) && (
+          <Notice>
+            {online ? '库存未更新' : '离线，联网后可提交'}
+            {online && stale && (
+              <Button
+                variant="quiet"
+                onClick={() => void refresh().catch(() => setError('库存更新失败'))}
               >
                 重新读取库存
-              </WriteButton>
+              </Button>
             )}
-          </>
+          </Notice>
         )}
-        {storageError && <Notice danger>{storageError}</Notice>}
-        {draft.proposalId && !draft.attempt?.payload.approval_id && (
-          <CatalogReview
-            proposalId={draft.proposalId}
-            onApproved={async (id, result) => {
-              if (result) {
-                const committed = { ...draft, result };
-                setDraft(committed);
-                await persist(draftKey, committed);
-                await complete(result);
-                return;
-              }
-              const approved = {
-                ...draft,
-                attempt: draft.attempt
-                  ? { ...draft.attempt, payload: { ...draft.attempt.payload, approval_id: id } }
-                  : undefined,
-              };
-              setDraft(approved);
-              void persist(draftKey, approved);
-            }}
-          />
+        {storageError && (
+          <Notice danger>
+            <span>{storageError}</span>
+            <Button
+              variant="quiet"
+              disabled={busy}
+              onClick={() => void saveDraft(draft).catch(() => {})}
+            >
+              重试保存
+            </Button>
+          </Notice>
         )}
-        {draft.attempt?.payload.approval_id ? <Notice>已批准本次变更，请提交保存。</Notice> : null}
-
-        {draft.attempt && !draft.result && (
-          <Notice>有一笔尚待确认的提交。重试会核对同一次操作，不会重复入库或消耗。</Notice>
+        {session.can_write === false && <Notice>当前连接只读</Notice>}
+        {draft.proposalId && awaitingReview && (
+          <section ref={reviewRef} tabIndex={-1} aria-label="核对待批准的内容">
+            <CatalogReview
+              proposalId={draft.proposalId}
+              onBusyChange={(next) => {
+                lock.current = next;
+                setBusy(next);
+              }}
+              onApproved={async (id, result) => {
+                if (result) {
+                  const committed = { ...draft, result };
+                  setDraft(committed);
+                  try {
+                    await saveDraft(committed);
+                  } catch {
+                    return;
+                  }
+                  await complete(result).catch(() => setError('已入库，库存未刷新'));
+                  return;
+                }
+                const approved = {
+                  ...draft,
+                  attempt: draft.attempt
+                    ? { ...draft.attempt, payload: { ...draft.attempt.payload, approval_id: id } }
+                    : undefined,
+                };
+                setDraft(approved);
+                await saveDraft(approved).catch(() => setStorageError('批准记录未保存'));
+              }}
+            />
+          </section>
         )}
-        {draft.result && <Notice>操作已保存。请刷新读取最新结果。</Notice>}
+        {!busy &&
+          !storageError &&
+          !error &&
+          (draft.result ? (
+            <Notice>已保存，库存未刷新</Notice>
+          ) : draft.attempt?.payload.approval_id ? (
+            <Notice>已批准，尚未执行</Notice>
+          ) : draft.attempt && !draft.proposalId ? (
+            <Notice>结果待核对</Notice>
+          ) : null)}
         <Form
           component={false}
           disabled={busy || !!draft.attempt || !!draft.result || session.can_write === false}
         >
           <fieldset
             disabled={busy || !!draft.attempt || !!draft.result || session.can_write === false}
-            hidden={review && action.kind === 'intake'}
+            hidden={
+              awaitingReview || ((!!review || !!draft.proposalId) && action.kind === 'intake')
+            }
             className="stack"
           >
             {action.kind === 'consume' && (
@@ -904,19 +1161,14 @@ export function ActionSheet({
                 unit={currentAmount?.unit}
                 error={amountError}
                 preview={preview}
+                zero={zero}
               />
             )}
             {action.kind === 'move' && (
               <MoveSheet
                 values={values}
                 onChange={set}
-                currentPaths={
-                  moving
-                    ? movingItems.map(
-                        (i) => `${itemName(i, data)} · ${fullPath(i.parent_id, data)}`,
-                      )
-                    : [catalog?.name ?? '商品目录']
-                }
+                catalog={!!catalog}
                 locations={
                   moving
                     ? data.items.filter(isContainer).map((i) => ({
@@ -930,7 +1182,9 @@ export function ActionSheet({
                         id: c.id,
                         pId: c.parent_id,
                         value: c.id,
-                        title: c.name,
+                        title: ancestors(c.id, data.catalog)
+                          .map((node) => node.name)
+                          .join(' / '),
                       }))
                 }
                 error={moveError}
@@ -950,12 +1204,39 @@ export function ActionSheet({
               />
             )}
             {action.kind === 'note' && <NoteSheet values={values} onChange={set} />}
+            {incompatibleIntake && (
+              <Notice danger>
+                这款商品不支持部分已填资料。
+                <WriteButton
+                  htmlType="button"
+                  type="default"
+                  onClick={() => {
+                    if (!intakeCapabilities.opening) set('opening', '');
+                    if (!intakeCapabilities.expiry) {
+                      set('expiry', '');
+                      set('expiry_kind', '');
+                    }
+                    if (!intakeCapabilities.contents) {
+                      set('quantity', '');
+                      set('accuracy', '');
+                    }
+                  }}
+                >
+                  清除不支持的资料
+                </WriteButton>
+              </Notice>
+            )}
             {action.kind === 'intake' && (
               <IntakeSheet
                 values={values}
                 onChange={set}
                 productOptions={productOptions}
-                categories={categories}
+                categories={categories.map((category) => ({
+                  id: category.id,
+                  name: ancestors(category.id, data.catalog)
+                    .map((node) => node.name)
+                    .join(' / '),
+                }))}
                 capabilities={intakeCapabilities}
                 locations={positions.map((i) => ({
                   id: i.id,
@@ -977,39 +1258,34 @@ export function ActionSheet({
             )}
             {action.kind === 'catalog' && (
               <>
-                <Field label="目录类型">
-                  <Select
-                    value={values.kind}
-                    onChange={(e) => set('kind', e)}
-                    options={[
-                      { value: 'SKU', label: '\u5546\u54C1' },
-                      ...(action.from !== 'intake'
-                        ? [{ value: 'GROUP', label: '\u5206\u7C7B' }]
-                        : []),
-                    ]}
-                  />
-                </Field>
+                {!createCategory && (
+                  <Field label="目录类型">
+                    <Select
+                      value={values.kind}
+                      onChange={(e) => set('kind', e)}
+                      options={[
+                        { value: 'SKU', label: '\u5546\u54C1' },
+                        ...(action.from !== 'intake'
+                          ? [{ value: 'GROUP', label: '\u5206\u7C7B' }]
+                          : []),
+                      ]}
+                    />
+                  </Field>
+                )}
                 {selectParent(true)}
               </>
             )}
             {profileEnabled &&
               ((action.kind === 'catalog' && values.kind === 'SKU') ||
                 (action.kind === 'rename' && catalog?.kind === 'SKU')) && (
-                <Field
-                  label="商品类型"
-                  hint={
-                    catalog?.capabilities != null
-                      ? '此商品另设了自定义功能，修改类型会保留这些功能设置。'
-                      : '按商品用途选择，未确定时留空。类型决定可记录的日期、余量等资料；不会自动补全已有记录。'
-                  }
-                >
+                <Field label="商品类型">
                   <Select
                     value={values.profile ?? catalog?.profile ?? ''}
                     onChange={(value) => set('profile', value)}
                     options={[
                       { value: '', label: '未指定' },
-                      { value: 'CONSUMABLE', label: '消耗品（食品、日用耗材）' },
-                      { value: 'DURABLE', label: '耐用品（设备、工具）' },
+                      { value: 'CONSUMABLE', label: '消耗品' },
+                      { value: 'DURABLE', label: '耐用品' },
                       { value: 'WEARABLE', label: '衣物与穿戴用品' },
                       { value: 'SPACE', label: '位置与收纳容器' },
                       { value: 'MISC', label: '一般物品' },
@@ -1019,7 +1295,7 @@ export function ActionSheet({
               )}
             {action.kind === 'place' && selectParent()}
             {action.kind === 'open' && (
-              <Field label="开封时间" hint="可选，仅填写你确认的时间；留空会保留为未记录。">
+              <Field label="开封时间">
                 <CalendarInput
                   withTime
                   value={values.opened_at}
@@ -1027,22 +1303,7 @@ export function ActionSheet({
                 />
               </Field>
             )}
-            {action.kind === 'finish' && (
-              <Notice>
-                将所选 {action.ids?.split(',').filter(Boolean).length ?? 1}{' '}
-                件实物标记为已用完，已记录的剩余量归零。
-                <ul>
-                  {(action.ids?.split(',') ?? [item?.id]).map((id) => {
-                    const selected = data.items.find((i) => i.id === id);
-                    return selected ? (
-                      <li key={id}>
-                        {itemTitle(selected, data)} · {locationName(selected, data)}
-                      </li>
-                    ) : null;
-                  })}
-                </ul>
-              </Notice>
-            )}
+            {action.kind === 'finish' && <p className={writeStyles.finishNotice}>将移出在库清单</p>}
             {['attributes', 'correct'].includes(action.kind) && (
               <AttributeEditor fields={fields} values={values} onChange={set} />
             )}
@@ -1053,82 +1314,85 @@ export function ActionSheet({
                   maxLength={500}
                   value={values.reason}
                   onChange={(e) => set('reason', e.target.value)}
-                  placeholder="例如：上次估计有误，重新测量后更正"
+                  placeholder="重新测量后更正"
                 />
               </Field>
             )}
           </fieldset>
         </Form>
-        {review && action.kind === 'intake' && (
+        {review && action.kind === 'intake' && !draft.proposalId && !draft.result && (
           <section
             ref={reviewRef}
             tabIndex={-1}
-            aria-labelledby="intake-review-title"
+            aria-label="核对本次入库"
             className="intake-review stack"
           >
-            <h2 id="intake-review-title">核对本次入库</h2>
-            <p>确认后保存以下记录。未填写的信息保留为未记录。</p>
+            <h3 className={writeStyles.product}>
+              <span>
+                {values.newProduct === 'true' ? values.productName.trim() : selectedProduct?.name}
+              </span>
+              <span>× {values.count} 件</span>
+            </h3>
             <Descriptions
               column={1}
               size="small"
               items={[
-                {
-                  key: 'product',
-                  label: '商品',
-                  children:
-                    values.newProduct === 'true'
-                      ? values.productName
-                      : data.catalog.find((c) => c.id === values.sku)?.name,
-                },
                 ...(values.newProduct === 'true'
                   ? [
                       {
                         key: 'category',
-                        label: '商品分类',
+                        label: values.newCategory === 'true' ? '新建顶层分类' : '商品分类',
                         children:
-                          data.catalog.find((c) => c.id === values.productParent)?.name ?? '未记录',
+                          values.newCategory === 'true'
+                            ? values.categoryName.trim()
+                            : ancestors(values.productParent, data.catalog)
+                                .map((node) => node.name)
+                                .join(' / ') || '分类待核对',
                       },
-                      { key: 'reason', label: '归类依据', children: values.classificationReason },
+                      {
+                        key: 'reason',
+                        label: '归类理由',
+                        children: values.classificationReason.trim(),
+                      },
                     ]
                   : []),
-                { key: 'count', label: '入库件数', children: `${values.count} 件` },
-                {
-                  key: 'place',
-                  label: '存放位置',
-                  children: values.parent ? fullPath(values.parent, data) : '未记录',
-                },
-                { key: 'opening', label: '开封状态', children: label(values.opening) },
-                { key: 'expiry', label: '到期日期', children: values.expiry || '未记录' },
-                {
-                  key: 'quantity',
-                  label: '每件剩余量',
-                  children: values.quantity ? amount(values.quantity, values.unit) : '未记录',
-                },
-                {
-                  key: 'accuracy',
-                  label: '数量依据',
-                  children: values.quantity ? label(values.accuracy) : '未记录',
-                },
+                ...(values.parent
+                  ? [
+                      {
+                        key: 'place',
+                        label: '位置',
+                        children: fullPath(values.parent, data),
+                      },
+                    ]
+                  : []),
+                ...(values.opening
+                  ? [{ key: 'opening', label: '开封状态', children: label(values.opening) }]
+                  : []),
+                ...(values.expiry
+                  ? [
+                      {
+                        key: 'expiry',
+                        label: intakeDateLabel(values.expiry_kind),
+                        children: values.expiry,
+                      },
+                    ]
+                  : []),
+                ...(values.quantity
+                  ? [
+                      {
+                        key: 'quantity',
+                        label: '每件剩余量',
+                        children:
+                          (values.accuracy === 'ESTIMATED' ? '约 ' : '') +
+                          values.quantity +
+                          ' ' +
+                          label(values.unit) +
+                          (values.accuracy === 'MEASURED' ? '（实测）' : ''),
+                      },
+                    ]
+                  : []),
               ]}
             />
-            {!draft.attempt && !draft.result && (
-              <WriteButton
-                htmlType="button"
-                disabled={busy}
-                onClick={() => {
-                  setReview(false);
-                  requestAnimationFrame(() =>
-                    document
-                      .querySelector<HTMLInputElement>(
-                        '.production-write-sheet [aria-label="选择商品"]',
-                      )
-                      ?.focus(),
-                  );
-                }}
-              >
-                返回修改
-              </WriteButton>
-            )}
           </section>
         )}
         {error && <Notice danger>{error}</Notice>}
@@ -1169,7 +1433,7 @@ export function ActionSheet({
                               }
                             : d,
                         );
-                        setReview(false);
+                        setReview(undefined);
                         setError('');
                         setErrorDetails(undefined);
                         setConflict(false);
@@ -1192,12 +1456,13 @@ export function ActionSheet({
         {conflict && (
           <section className="conflict">
             <h3>核对最新记录</h3>
-            <p>你的输入仍保留。以下是服务器当前内容：</p>
             <dl>
               {moving &&
                 movingItems.map((i) => (
                   <div key={i.id}>
-                    <dt>{itemName(i, data)}</dt>
+                    <dt>
+                      {itemName(i, data)} <ItemCode value={codes.get(i.id) ?? i.id.slice(-6)} />
+                    </dt>
                     <dd>{fullPath(i.parent_id, data)}</dd>
                   </div>
                 ))}
@@ -1213,13 +1478,13 @@ export function ActionSheet({
                     </div>
                   );
                 })}
-              {target && (
+              {target && !moving && (
                 <div>
                   <dt>名称与位置</dt>
                   <dd>
-                    {item ? itemTitle(item, data) : catalog?.name} ·{' '}
+                    {item ? itemName(item, data) : catalog?.name} ·{' '}
                     {item
-                      ? locationName(item, data)
+                      ? fullPath(item.parent_id, data)
                       : (data.catalog.find((c) => c.id === catalog?.parent_id)?.name ?? '顶层目录')}
                   </dd>
                 </div>
@@ -1229,7 +1494,7 @@ export function ActionSheet({
                   <dt>剩余量与本次消耗</dt>
                   <dd>
                     当前：{item ? remaining(item) : '未记录'}；你的输入：{values.amount}{' '}
-                    {currentAmount?.unit}
+                    {label(currentAmount?.unit)}
                   </dd>
                 </div>
               )}
@@ -1263,54 +1528,72 @@ export function ActionSheet({
           </section>
         )}
         <div className={writeStyles.footer}>
-          <WriteButton
-            htmlType={session.host === 'mcp' ? 'button' : 'submit'}
-            onClick={
-              session.host === 'mcp'
-                ? (e) => {
-                    if (e.currentTarget.closest('form')?.reportValidity()) reviewOrSubmit();
-                  }
-                : undefined
-            }
-            disabled={
-              busy ||
-              session.can_write === false ||
-              (!!draft.proposalId && !draft.attempt?.payload.approval_id) ||
-              !online ||
-              (stale && !draft.result) ||
-              conflict ||
-              (!draft.attempt && !draft.result && !!(amountError || moveError))
-            }
-            type="primary"
-            danger={(action.kind === 'finish' ? 'danger' : 'primary') === 'danger'}
-          >
-            {busy
-              ? '正在保存…'
-              : draft.result
-                ? '刷新查看结果'
-                : draft.attempt
-                  ? draft.attempt.payload.approval_id
-                    ? '保存'
-                    : draft.proposalId
-                      ? '等待分类确认'
-                      : '重试同一次操作'
-                  : action.kind === 'intake'
-                    ? review
-                      ? '确认入库'
-                      : '核对入库信息'
-                    : action.kind === 'consume'
-                      ? '确认记录消耗'
-                      : action.kind === 'finish'
-                        ? '确认整件用完'
-                        : moving
-                          ? `确认移动 ${movingItems.length} 件`
-                          : action.kind === 'edit'
-                            ? '保存修改'
-                            : '保存'}
-          </WriteButton>
-          <WriteButton htmlType="button" disabled={busy} onClick={requestClose} type="default">
-            取消
-          </WriteButton>
+          {!awaitingReview && (
+            <WriteButton
+              htmlType={session.host === 'mcp' ? 'button' : 'submit'}
+              onClick={
+                session.host === 'mcp'
+                  ? (e) => {
+                      if (e.currentTarget.closest('form')?.reportValidity()) void submit();
+                    }
+                  : undefined
+              }
+              disabled={
+                busy ||
+                session.can_write === false ||
+                !online ||
+                (stale && !draft.result) ||
+                conflict ||
+                (!draft.attempt &&
+                  !draft.result &&
+                  !!(amountError || moveError || incompatibleIntake || intakeBlocked))
+              }
+              type="primary"
+              danger={finishing && !draft.result}
+            >
+              {submitLabel()}
+            </WriteButton>
+          )}
+          {review && !draft.attempt && !draft.result && (
+            <Button
+              disabled={busy}
+              variant="quiet"
+              onClick={() => {
+                setReview(undefined);
+                requestAnimationFrame(() =>
+                  document
+                    .querySelector<HTMLInputElement>(
+                      values.newProduct === 'true'
+                        ? '.production-write-sheet [aria-label="商品名称"]'
+                        : '.production-write-sheet [aria-label="件数"]',
+                    )
+                    ?.focus(),
+                );
+              }}
+            >
+              返回修改
+            </Button>
+          )}
+          {dirty && !draft.attempt && !draft.result && !review && session.can_write !== false && (
+            <Dropdown
+              trigger={['click']}
+              autoFocus
+              menu={{
+                items: [{ key: 'discard', label: '放弃草稿', danger: true }],
+                onClick: discardDraft,
+              }}
+            >
+              <button
+                type="button"
+                className={writeStyles.more}
+                disabled={busy}
+                aria-label="更多操作"
+                aria-haspopup="menu"
+              >
+                <Icon name="more" size={20} strokeWidth={2} />
+              </button>
+            </Dropdown>
+          )}
         </div>
       </form>
     </ProductionDrawer>
@@ -1324,7 +1607,7 @@ function ProductionDrawer({
   onClose,
   busy,
 }: {
-  title: string;
+  title: import('react').ReactNode;
   context?: import('react').ReactNode;
   children: import('react').ReactNode;
   onClose: () => void;

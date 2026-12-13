@@ -18,9 +18,13 @@ data class TerminalState(
     val syncing: Boolean = false, val busy: Boolean = false, val online: Boolean = false,
     val message: String? = null, val pending: List<PendingOperation> = emptyList(), val selectedOffline: Boolean = false,
     val authExpired: Boolean = false,
+    val selectingId: String? = null, val lookupError: String? = null,
+    val checkingKey: String? = null, val retryKey: String? = null,
 )
 
-class TerminalRepository(private val context: Context, private val dao: TerminalDao, val auth: TerminalAuth) {
+class TerminalRepository(private val context: Context, private val dao: TerminalDao, val auth: TerminalAuth,
+    private val onCommitted: suspend (PendingOperation) -> Unit = {},
+) {
     val api = TerminalApi(auth)
     private val mutable = MutableStateFlow(TerminalState())
     val state: StateFlow<TerminalState> = mutable.asStateFlow()
@@ -82,25 +86,38 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
         selectedRequest = request
         val epoch = generation
         val session = mutable.value.session ?: return
+        mutable.update { it.copy(selectingId = id, selected = null, selectedOffline = true, lookupError = null) }
         val cached = withContext(Dispatchers.IO) { dao.get("${session.scope}:detail:$id")?.json?.let { runCatching { wire.decodeFromString<ItemDetail>(it) }.getOrNull() } }
         val item = mutable.value.snapshot?.items?.find { it.id == id } ?: cached?.item
         if (epoch != generation || selectedRequest !== request || mutable.value.session?.scope != session.scope) return
         mutable.update { it.copy(selected = item, notes = cached?.notes ?: emptyList(), history = emptyList(), historyLoaded = false, historyCursor = null, selectedOffline = true, message = null) }
-        if (!connected()) { if (item == null) message("离线缓存中没有这个物品，联网后再试。"); return }
+        if (!connected()) {
+            mutable.update { it.copy(online = false, selectingId = null, lookupError = "当前离线，联网后再核对这件物品。") }
+            return
+        }
         try {
             val detail = wire.decodeFromString<ItemDetail>(api.get("/items/$id"))
             require(detail.item.id == id && detail.household.id == session.household.id)
             commitMutex.withLock {
                 if (epoch != generation || selectedRequest !== request || mutable.value.session?.scope != session.scope) return
                 withContext(Dispatchers.IO) { dao.put(CacheEntry("${session.scope}:detail:$id", wire.encodeToString(detail), System.currentTimeMillis())) }
-                if (selectedRequest === request) mutable.update { it.copy(selected = detail.item, notes = detail.notes, selectedOffline = false, online = true) }
+                if (selectedRequest === request) mutable.update { it.copy(selected = detail.item, notes = detail.notes, selectedOffline = false, online = true, selectingId = null, lookupError = null) }
             }
-        } catch (error: Exception) { if (epoch == generation && selectedRequest === request) handle(error) }
+        } catch (error: Exception) {
+            if (epoch == generation && selectedRequest === request) {
+                val missing = error is ApiFailure && error.code == "NOT_FOUND"
+                mutable.update { it.copy(
+                    selectingId = null, selected = if (missing) null else it.selected,
+                    lookupError = if (missing) "当前家庭未找到这件物品。" else "暂时无法核对这件物品，请重试。"
+                ) }
+                handle(error)
+            }
+        }
     }
     @Volatile private var selectedRequest: Any? = null
     fun clearSelection() {
         selectedRequest = null
-        mutable.update { it.copy(selected = null, selectedOffline = false, notes = emptyList(), history = emptyList(), historyLoaded = false, historyCursor = null) }
+        mutable.update { it.copy(selected = null, selectedOffline = false, selectingId = null, lookupError = null, notes = emptyList(), history = emptyList(), historyLoaded = false, historyCursor = null) }
     }
     /** Fresh read for a physical label; never fall back to cached data or change the selected item. */
     suspend fun itemForLabel(id: String, scope: String): StockItem {
@@ -180,14 +197,25 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
     }
     suspend fun resolve(operation: PendingOperation, retry: Boolean) = commandMutex.withLock {
         val request = selectedRequest
-        if (mutable.value.session?.scope != operation.scope) return@withLock
+        val current = mutable.value
+        if (current.session?.scope != operation.scope || current.pending.firstOrNull()?.key != operation.key) return@withLock
+        if (retry && current.retryKey != operation.key) return@withLock
         if (!connected()) { message("联网后才能核对操作结果。"); return@withLock }
+        mutable.update { it.copy(checkingKey = operation.key) }
         try {
             val result = wire.parseToJsonElement(api.get("/operations/${operation.key}")).jsonObject
-            if (result["status"]?.jsonPrimitive?.content == "committed") {
-                finish(operation); refreshResult(operation,request)
-            } else if (retry) send(operation) else message("暂未查到已提交结果。可使用原请求重试，不会重复扣减。")
+            val latest = mutable.value
+            if (latest.session?.scope != operation.scope || latest.pending.firstOrNull()?.key != operation.key) return@withLock
+            when (result["status"]?.jsonPrimitive?.content) {
+                "committed" -> { finish(operation); onCommitted(operation); refreshResult(operation,request) }
+                "unknown" -> if (retry) {
+                    mutable.update { it.copy(checkingKey = null, retryKey = null) }
+                    send(operation)
+                } else mutable.update { it.copy(retryKey = operation.key) }
+                else -> mutable.update { it.copy(retryKey = null, message = "暂时无法确认结果，请稍后再核对。") }
+            }
         } catch (error: Exception) { handle(error) }
+        finally { mutable.update { it.copy(checkingKey = null) } }
     }
     private suspend fun refreshResult(operation: PendingOperation, request: Any?, conflict: Boolean = false) {
         val wasSelected = request != null && selectedRequest === request && mutable.value.selected?.id == operation.itemId
@@ -195,16 +223,17 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
         if (mutable.value.session?.scope != operation.scope) return
         if (wasSelected && selectedRequest === request) select(operation.itemId)
         if (mutable.value.session?.scope != operation.scope) return
-        if (conflict) { message("物品已更新，请核对最新数据后重新提交。"); return }
+        if (conflict) { message("物品已更新，请核对最新余量后重新提交。"); return }
         val state = mutable.value
         val item = state.selected?.takeIf { it.id==operation.itemId && !state.selectedOffline }
         val suffix = operation.itemId.takeLast(6)
         val amount = wire.parseToJsonElement(operation.json).jsonObject["amount"]?.jsonObject
-        val deducted = amount?.let { "已扣 "+it.getValue("value").jsonPrimitive.content+" "+it.getValue("unit").jsonPrimitive.content } ?: "已扣减"
+        val deducted = amount?.let { "已扣 "+it.getValue("value").jsonPrimitive.content+" "+it.getValue("unit").jsonPrimitive.content.displayUnit() } ?: "已扣减"
         message(when {
-            operation.command=="consume_items" -> "$suffix · 已整件用完"
+            operation.command=="consume_items" -> "$suffix · 已用完"
             operation.command=="open_item" -> "$suffix · 已开封"
-            item!=null -> "$suffix · $deducted，剩余 ${item.quantity()} · ${lifecycleLabel(item)}"
+            item?.terminal == true -> "$suffix · ${lifecycleLabel(item)}"
+            item!=null -> "$suffix · $deducted，剩余 ${item.quantity()}"
             else -> "$suffix · $deducted，请刷新查看余量"
         })
     }
@@ -216,7 +245,7 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
         try {
             withTimeout(30_000) { api.post("/commands/${operation.command}", operation.json) }
             if (epoch != generation) return
-            finish(operation); refreshResult(operation,request)
+            finish(operation); onCommitted(operation); refreshResult(operation,request)
         } catch (error: Exception) {
             if (epoch != generation) return
             if (error is ApiFailure && error.status in 400..499 && error.status !in listOf(401, 408, 429) && error.code != "TERMINAL_AUTH_INVALID") {
@@ -229,14 +258,15 @@ class TerminalRepository(private val context: Context, private val dao: Terminal
                     wire.parseToJsonElement(api.get("/operations/${operation.key}")).jsonObject["status"]?.jsonPrimitive?.content == "committed"
                 } }.getOrDefault(false)
                 if (epoch != generation) return
-                if (committed) { finish(operation); refreshResult(operation,request) }
-                else message("结果待确认，请先核对；重试将使用同一请求，不会重复扣减。")
+                if (committed) { finish(operation); onCommitted(operation); refreshResult(operation,request) }
+                // The pending row owns the status and the action for this request.
             }
         } finally { if (epoch == generation) mutable.update { it.copy(busy = false) } }
     }
     private suspend fun finish(operation: PendingOperation) = commitMutex.withLock {
         if (mutable.value.session?.scope == operation.scope) withContext(Dispatchers.IO) {
-            dao.resolve(operation.key); mutable.update { it.copy(pending = dao.pending(operation.scope)) }
+            dao.resolve(operation.key)
+            mutable.update { it.copy(pending = dao.pending(operation.scope), retryKey = null) }
         }
     }
     suspend fun logout(revoke: Boolean = true) {

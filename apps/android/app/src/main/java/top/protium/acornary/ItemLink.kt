@@ -30,3 +30,22 @@ object ItemLink {
         "item_$uuid"
     }.getOrNull()
 }
+
+internal sealed interface LabelMatch {
+    data class Item(val id: String) : LabelMatch
+    data object PrintTest : LabelMatch
+    data object MultipleItems : LabelMatch
+    data object Unrelated : LabelMatch
+    val stopsScan: Boolean get() = this !== Unrelated
+}
+
+/** Only pass the resolved identity or outcome to the UI, never the raw QR text. */
+internal fun chooseLabel(values: List<String>): LabelMatch {
+    val ids = values.mapNotNull(ItemLink::parse).distinct()
+    return when {
+        ids.size > 1 -> LabelMatch.MultipleItems
+        ids.size == 1 -> LabelMatch.Item(ids.single())
+        values.any { it.startsWith("acornary:print-test:") } -> LabelMatch.PrintTest
+        else -> LabelMatch.Unrelated
+    }
+}

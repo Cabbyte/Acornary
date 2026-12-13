@@ -23,6 +23,8 @@ test('one session, inspector return path, read boundary and cross-tab inspector 
   await page.getByRole('link', { name: '返回松仓' }).click();
   await expect(page.getByRole('heading', { name: '我的物品' })).toBeVisible();
   await page.goto('/settings');
+  await expect(page.getByRole('link', { name: /^数据库检查器/ })).toBeHidden();
+  await page.getByRole('heading', { name: '开发者工具', exact: true }).click();
   await page.getByRole('link', { name: /^数据库检查器/ }).click();
   await expect(page.getByRole('heading', { name: 'CatalogNode 目录树' })).toBeVisible();
   for (const table of ['user', 'session', 'account', 'jwks', 'oauthRefreshToken', 'rateLimit']) {
@@ -87,6 +89,12 @@ test('OAuth login, existing session, deny, expired session recovery, PKCE and un
   const signedLogin = page.url();
   await login(page);
   await expect(page.getByRole('heading', { name: '授权访问松仓' })).toBeVisible();
+  await expect(page.getByText('browser-client', { exact: true })).toBeVisible();
+  const permissions = page.getByRole('list', { name: '请求的权限' });
+  await expect(permissions.getByRole('listitem')).toHaveCount(3);
+  await expect(permissions).toContainText('读取库存、笔记及历史');
+  await expect(permissions).toContainText('30 天');
+  await expect(permissions).not.toContainText('修改库存');
   await page.getByRole('button', { name: '拒绝', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Callback fixture' })).toBeVisible();
   expect(new URL(page.url()).searchParams.get('error')).toBe('access_denied');

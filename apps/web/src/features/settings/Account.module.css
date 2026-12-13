@@ -1,0 +1,116 @@
+.screen {
+  color: var(--ac-ink);
+  overflow-wrap: anywhere;
+}
+.screen > img {
+  border-radius: 22%;
+}
+.screen > h1,
+.screen > h2,
+.screen > p,
+.screen > a,
+.center {
+  text-align: center;
+}
+.screen :global(.ant-form-item),
+.methods :global(.ant-form-item) {
+  margin-bottom: 0;
+}
+.screen > a,
+.links a {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  min-height: var(--ac-control-touch);
+}
+.links {
+  display: flex;
+  align-items: center;
+  justify-content: space-evenly;
+  flex-wrap: wrap;
+  gap: var(--ac-space-2);
+}
+.links > span {
+  color: var(--ac-muted);
+}
+.identity {
+  display: grid;
+  gap: var(--ac-space-3);
+}
+.identity > div {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: 4.5em minmax(0, 1fr);
+  gap: var(--ac-space-2);
+}
+.identity dt {
+  color: var(--ac-muted);
+}
+.identity dd {
+  text-align: right;
+}
+.identity code {
+  font-weight: 600;
+}
+.permissions {
+  display: grid;
+  gap: var(--ac-space-2);
+  padding: var(--ac-space-4) var(--ac-space-4) var(--ac-space-4) 2.25em;
+  margin: 0;
+  background: var(--ac-paper);
+  border-radius: var(--ac-radius-control);
+}
+.permissions li::marker {
+  color: var(--ac-accent);
+}
+.buttons {
+  display: flex;
+  gap: var(--ac-space-3);
+}
+.buttons > button {
+  flex: 1;
+}
+.join:global(.ant-btn) {
+  min-height: var(--ac-control-touch);
+  white-space: normal;
+  height: auto;
+}
+.join > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.fieldRow,
+.spread {
+  display: flex;
+  gap: var(--ac-space-2);
+  align-items: center;
+}
+.fieldRow > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.fieldRow > button {
+  flex: none;
+  padding-inline: var(--ac-space-2);
+}
+.spread {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.members {
+  display: grid;
+  gap: var(--ac-space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.code {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: var(--ac-paper);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+.spread > h2 {
+  font-size: var(--ac-text-row-size);
+}

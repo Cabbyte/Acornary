@@ -1,5 +1,9 @@
 import { useEffect, useState } from 'react';
-import { Alert, Button, Card, Input, Select, Space } from 'antd';
+import { Alert, Button, Input, Select, Switch } from 'antd';
+import { FormField } from '../../ui/components';
+import { Icon } from '../../ui/icons/Icon';
+import { Sheet } from '../../ui/primitives';
+import styles from './Settings.module.css';
 import {
   attr,
   ancestors,
@@ -97,7 +101,7 @@ export function IntakePreferences() {
             ([id, rev]) => seen.find((x) => x.id === id)?.revision !== rev,
           )
         )
-          throw new Error('商品或位置发生变化。请刷新库存，再核对这条偏好。');
+          throw new Error('商品或位置已变化，请刷新库存后核对。');
         target = {
           catalog_node_id: pref.catalog_node_id,
           location_id: pref.location_id,
@@ -121,8 +125,8 @@ export function IntakePreferences() {
       setNotice(
         pref
           ? remove
-            ? '已移除偏好'
-            : '已保存个人偏好'
+            ? '已移除'
+            : '已保存'
           : view.home.preferred
             ? '已取消常用家庭'
             : '已设为常用家庭',
@@ -135,123 +139,177 @@ export function IntakePreferences() {
       setBusy(false);
     }
   }
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(''), 3000);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
+
+  function edit(next?: Draft) {
+    setDraft(next);
+    setNotice('');
+    setError('');
+  }
+
+  const readOnly = session.can_write === false;
+  if (readOnly && !view?.preferences.length && !error) return null;
+
+  const failure = error && (
+    <Alert
+      type="error"
+      title={error}
+      action={
+        <Button
+          disabled={!online || busy}
+          onClick={() => {
+            setError('');
+            refresh((v) => v + 1);
+          }}
+        >
+          重新读取
+        </Button>
+      }
+    />
+  );
   return (
-    <Card title="我的补货习惯" size="small" className="card">
-      <Space orientation="vertical" style={{ width: '100%' }}>
-        <small>仅限你在{data.household.name}使用。本次指定的位置优先，日期与余量每次单独记。</small>
-        {view?.home.available && (
-          <Button disabled={locked} onClick={() => void save()}>
-            {view.home.preferred ? '取消常用家庭' : '将此家庭设为常用'}
-          </Button>
-        )}
-        {view?.preferences.map((p) => (
-          <div key={p.version}>
-            <strong>{p.alias}</strong> ·{' '}
-            {products.find((o) => o.value === p.catalog_node_id)?.label ?? '商品不可用'}
-            <div>
-              {p.location_id
-                ? (places.find((o) => o.value === p.location_id)?.label ?? '位置不可用')
-                : '不预设位置'}
-              {p.weight_unit && ' · 重量单位 ' + p.weight_unit}
-            </div>
-            {!p.valid && <Alert type="warning" title="关联资料有变化，核对前暂停使用" />}
-            <Button
-              disabled={locked}
-              onClick={() => {
-                setDraft(p);
-                setError('');
-                setNotice('');
-              }}
-            >
-              核对与修改
-            </Button>
-            <Button disabled={locked} type="text" danger onClick={() => void save(p, true)}>
-              移除偏好
-            </Button>
-          </div>
-        ))}
-        {view && !draft && (
-          <Button
+    <>
+      {view?.home.available && !readOnly && (
+        <div className={styles.row}>
+          <strong>常用补货家庭</strong>
+          <Switch
+            aria-label="常用补货家庭"
+            checked={view.home.preferred}
             disabled={locked}
-            onClick={() => {
-              setDraft(blank);
-              setNotice('');
-              setError('');
-            }}
-          >
-            新增补货习惯
-          </Button>
+            onChange={() => void save()}
+          />
+        </div>
+      )}
+      <section>
+        <div className={styles.row}>
+          <h2>我的补货习惯</h2>
+          {!readOnly && (
+            <Button
+              type="link"
+              className={styles.add}
+              aria-label="新增补货习惯"
+              title="新增补货习惯"
+              icon={<Icon name="plus" size={22} strokeWidth={2} />}
+              disabled={locked || !view}
+              onClick={() => edit(blank)}
+            />
+          )}
+        </div>
+        {!!view?.preferences.length && (
+          <ul className={styles.preferences}>
+            {view.preferences.map((p) => {
+              const product =
+                products.find((o) => o.value === p.catalog_node_id)?.label ?? '商品不可用';
+              const place = p.location_id
+                ? (places.find((o) => o.value === p.location_id)?.label ?? '位置不可用')
+                : null;
+              return (
+                <li className={styles.row} key={p.version}>
+                  <div>
+                    <strong>{p.alias}</strong>
+                    {!p.valid && <span className={styles.warning}>待核对 · 已停用</span>}
+                    <div className={styles.meta}>
+                      {[product, place, p.weight_unit].filter(Boolean).join(' · ')}
+                    </div>
+                  </div>
+                  {!readOnly && (
+                    <>
+                      <Button type="link" disabled={locked} onClick={() => edit(p)}>
+                        {p.valid ? '编辑' : '核对'}
+                      </Button>
+                      <Button
+                        disabled={locked}
+                        type="text"
+                        danger
+                        onClick={() => void save(p, true)}
+                      >
+                        移除
+                      </Button>
+                    </>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
         )}
         {draft && (
-          <>
-            <Input
-              aria-label="补货简称"
-              placeholder="简称，如常买的鲜奶"
-              disabled={!!draft.version || busy}
-              maxLength={80}
-              value={draft.alias}
-              onChange={(e) => setDraft({ ...draft, alias: e.target.value })}
-            />
-            <Select
-              style={{ width: '100%' }}
-              aria-label="常用商品"
-              placeholder="选择商品和规格"
-              showSearch={{ optionFilterProp: 'label' }}
-              options={products}
-              value={draft.catalog_node_id || undefined}
-              onChange={(id) => setDraft({ ...draft, catalog_node_id: id })}
-            />
-            <Select
-              style={{ width: '100%' }}
-              aria-label="常用位置"
-              allowClear
-              showSearch={{ optionFilterProp: 'label' }}
-              options={places}
-              placeholder="常用位置（可选）"
-              value={draft.location_id ?? undefined}
-              onChange={(id) => setDraft({ ...draft, location_id: id ?? null })}
-            />
-            <Select
-              style={{ width: '100%' }}
-              aria-label="常用重量单位"
-              allowClear
-              options={['g', 'kg'].map((value) => ({ value, label: value }))}
-              placeholder="省略重量单位时使用（可选）"
-              value={draft.weight_unit ?? undefined}
-              onChange={(unit) => setDraft({ ...draft, weight_unit: unit ?? null })}
-            />
-            <Space>
-              <Button
-                type="primary"
-                disabled={locked || !draft.alias.trim() || !draft.catalog_node_id}
-                onClick={() => void save(draft)}
-              >
-                保存偏好
-              </Button>
-              <Button disabled={busy} onClick={() => setDraft(undefined)}>
-                取消
-              </Button>
-            </Space>
-          </>
-        )}
-        {notice && <Alert type="success" title={notice} />}
-        {error && (
-          <Alert
-            type="error"
-            title={error}
-            action={
-              <Button
-                onClick={() => {
-                  setError('');
-                  refresh((v) => v + 1);
-                }}
-              >
-                重新读取
-              </Button>
+          <Sheet
+            title={draft.version ? '编辑补货习惯' : '新增补货习惯'}
+            busy={busy}
+            onClose={() => edit()}
+            footer={
+              <div className={styles.actions}>
+                <Button
+                  type="primary"
+                  loading={busy}
+                  disabled={locked || !draft.alias.trim() || !draft.catalog_node_id}
+                  onClick={() => void save(draft)}
+                >
+                  保存
+                </Button>
+                <Button disabled={busy} onClick={() => edit()}>
+                  取消
+                </Button>
+              </div>
             }
-          />
+          >
+            <p className={styles.meta}>仅自己 · {data.household.name}</p>
+            <div className={styles.form}>
+              <FormField label="补货简称">
+                <Input
+                  placeholder="如鲜奶"
+                  disabled={!!draft.version || busy}
+                  maxLength={80}
+                  value={draft.alias}
+                  onChange={(e) => setDraft({ ...draft, alias: e.target.value })}
+                />
+              </FormField>
+              <FormField label="常用商品">
+                <Select
+                  disabled={busy}
+                  placeholder="搜索商品或规格"
+                  showSearch={{ optionFilterProp: 'label' }}
+                  options={products}
+                  value={draft.catalog_node_id || undefined}
+                  onChange={(id) => setDraft({ ...draft, catalog_node_id: id })}
+                />
+              </FormField>
+              <FormField label="常用位置">
+                <Select
+                  disabled={busy}
+                  allowClear
+                  showSearch={{ optionFilterProp: 'label' }}
+                  options={places}
+                  placeholder="可选"
+                  value={draft.location_id ?? undefined}
+                  onChange={(id) => setDraft({ ...draft, location_id: id ?? null })}
+                />
+              </FormField>
+              <FormField label="默认重量单位">
+                <Select
+                  disabled={busy}
+                  allowClear
+                  options={['g', 'kg'].map((value) => ({ value, label: value }))}
+                  placeholder="可选"
+                  value={draft.weight_unit ?? undefined}
+                  onChange={(unit) => setDraft({ ...draft, weight_unit: unit ?? null })}
+                />
+              </FormField>
+            </div>
+            {failure}
+          </Sheet>
         )}
-      </Space>
-    </Card>
+        {notice && (
+          <p role="status" className={styles.status}>
+            {notice}
+          </p>
+        )}
+        {!draft && failure}
+      </section>
+    </>
   );
 }

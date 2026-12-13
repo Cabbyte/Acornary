@@ -13,9 +13,9 @@ async function start(page: Page) {
 }
 
 async function confirmCatalog(page: Page) {
-  await page.getByRole('button', { name: '保存', exact: true }).click();
+  await page.getByRole('button', { name: '申请批准', exact: true }).click();
   await page.getByRole('button', { name: '仅批准本次', exact: true }).click();
-  await expect(page.getByText('已批准本次变更，请提交保存。', { exact: true })).toBeVisible();
+  await expect(page.getByText('已批准，尚未执行', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: '保存', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
 }
@@ -38,18 +38,18 @@ test('a categorized product created in the UI can be stocked and consumed withou
   await page.getByLabel('名称', { exact: true }).fill(productName);
   await page.getByRole('combobox', { name: '所属分类', exact: true }).click();
   await page.getByRole('treeitem', { name: categoryName, exact: true }).click();
-  await choose(page, '商品类型', '消耗品（食品、日用耗材）');
+  await choose(page, '商品类型', '消耗品');
   await confirmCatalog(page);
   const snapshot = await fixtureRead(page);
   const product = snapshot.catalog.find((node: any) => node.name === productName);
   expect(product).toMatchObject({ parent_id: category, profile: 'CONSUMABLE' });
   expect(snapshot.items).toHaveLength(before.items.length);
 
-  await page.getByRole('button', { name: '新增实物', exact: true }).click();
+  await page.getByRole('button', { name: '补货', exact: true }).click();
   await expect(page.getByRole('dialog')).toContainText('未指定位置');
   await expect(page.getByRole('dialog')).not.toContainText(category);
-  await page.getByText('补充日期、开封与余量（可选）', { exact: true }).click();
-  await choose(page, '日期类型', '计划吃完（自行设定）');
+  await page.getByText('日期、开封与余量', { exact: true }).click();
+  await choose(page, '日期类型', '计划吃完');
   await page.getByLabel('计划吃完日期', { exact: true }).fill('2026-12-31');
   await page.getByLabel('计划吃完日期', { exact: true }).press('Enter');
   await page.getByLabel('每件剩余量', { exact: true }).fill('1000');
@@ -59,8 +59,8 @@ test('a categorized product created in the UI can be stocked and consumed withou
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page).toHaveURL(/\/items\/item_/);
   await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-  await page.getByLabel('本次消耗量', { exact: true }).fill('125');
-  await page.getByRole('button', { name: '确认记录消耗', exact: true }).click();
+  await page.getByLabel('消耗量', { exact: true }).fill('125');
+  await page.getByRole('dialog').getByRole('button', { name: '记录消耗', exact: true }).click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const stocked = (await fixtureRead(page)).items.filter(
     (item: any) => item.catalog_node_id === product.id,
@@ -91,7 +91,7 @@ test('explicitly setting a legacy product type preserves custom capabilities and
   const id = receipt.affected_objects[0].id;
   await page.goto(`/catalog/${id}?ui=next`);
   await page.getByRole('button', { name: '编辑商品定义', exact: true }).click();
-  await choose(page, '商品类型', '消耗品（食品、日用耗材）');
+  await choose(page, '商品类型', '消耗品');
   await confirmCatalog(page);
   const updated = (await fixtureRead(page)).catalog.find((node: any) => node.id === id);
   expect(updated.profile).toBe('CONSUMABLE');

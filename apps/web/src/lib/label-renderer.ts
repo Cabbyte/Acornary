@@ -42,6 +42,28 @@ export function labelNameLines(
   }
   return lines;
 }
+/** Preserve the end of long product names, where variants often differ. */
+export function labelIdentityLines(name: string, measure: (s: string) => number, width: number) {
+  const lines = labelNameLines(name, measure, width);
+  if (lines.length !== 2 || !lines[1].endsWith('…')) return lines;
+  const rest = name.replace(/\s+/g, ' ').trim().slice(lines[0].length);
+  if (rest === lines[1]) return lines;
+  const chars = Array.from(
+    new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(rest),
+    (s) => s.segment,
+  );
+  let tail = '';
+  for (const char of chars.slice(-4).reverse()) {
+    if (measure('…' + char + tail) > width) break;
+    tail = char + tail;
+  }
+  let head = '';
+  for (const char of chars) {
+    if (measure(head + char + '…' + tail) > width) break;
+    head += char;
+  }
+  return [lines[0], head + '…' + tail];
+}
 export function renderLabel(
   content: { name: string; specification: string; title: string; date?: string; suffix: string },
   url: string,
@@ -58,7 +80,7 @@ export function renderLabel(
   ctx.fillStyle = '#000';
   ctx.textBaseline = 'top';
   ctx.font = `600 ${profile.nameFont}px "PingFang SC", "Microsoft YaHei", sans-serif`;
-  labelNameLines(name, (s) => ctx.measureText(s).width, profile.textWidth).forEach((line, i) =>
+  labelIdentityLines(name, (s) => ctx.measureText(s).width, profile.textWidth).forEach((line, i) =>
     ctx.fillText(line, profile.margin, profile.nameTop + i * profile.nameLine),
   );
   ctx.font = `${profile.specFont}px "PingFang SC", "Microsoft YaHei", sans-serif`;

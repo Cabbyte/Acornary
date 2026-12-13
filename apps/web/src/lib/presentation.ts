@@ -39,7 +39,7 @@ export const labels: Record<string, string> = {
   REFRIGERATED: '冷藏',
   FROZEN: '冷冻',
   BEST_BEFORE: '最佳食用期',
-  USE_BY: '保质期',
+  USE_BY: '使用期限',
   count: '份',
   percent: '%',
   mL: 'mL',

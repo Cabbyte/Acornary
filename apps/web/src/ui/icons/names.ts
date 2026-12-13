@@ -18,6 +18,7 @@ export type IconName =
   | 'pill'
   | 'plug'
   | 'plus'
+  | 'printer'
   | 'search'
   | 'settings'
   | 'shirt'

@@ -17,11 +17,12 @@ enum class LabelSize(val key: String, val title: String, val width: Int, val hei
     companion object { fun from(key: String) = entries.find { it.key == key } ?: SMALL }
 }
 
-fun StockItem.dateTitle() = when(expiry_kind) {
+fun StockItem.dateTitle() = dateKindTitle(expiry_kind)
+fun dateKindTitle(kind: String?) = when(kind) {
     "ESTIMATED" -> "计划吃完"
-    "USE_BY" -> "保质期"
+    "USE_BY" -> "使用期限"
     "BEST_BEFORE" -> "最佳食用期"
-    else -> "到期日期"
+    else -> "记录日期"
 }
 fun StockItem.suffix() = id.takeLast(6).lowercase(Locale.ROOT)
 fun StockItem.labelHint() = listOfNotNull(expiry_date?.let { dateTitle()+" "+it.takeLast(5).replace('-', '/') }, suffix()).joinToString(" · ")
@@ -45,7 +46,7 @@ object LabelRenderer {
         val textWidth = size.width - size.height - margin * 2
         fun text(value: String, x: Float, top: Float) { canvas.drawText(value, x, top - paint.fontMetrics.ascent, paint) }
         paint.typeface = Typeface.create("sans-serif", Typeface.BOLD); paint.textSize = if (small) 16f else 20f
-        lines(content.name, paint, textWidth, 2).forEachIndexed { index, line -> text(line, margin, (if (small) 4f else 8f) + index * (if (small) 18f else 25f)) }
+        lines(content.name, paint, textWidth, 2, keepEnding = true).forEachIndexed { index, line -> text(line, margin, (if (small) 4f else 8f) + index * (if (small) 18f else 25f)) }
         paint.typeface = Typeface.create("sans-serif", Typeface.NORMAL); paint.textSize = if (small) 12f else 16f
         lines(content.specification, paint, textWidth, if (small) 1 else 2).forEachIndexed { index, line -> text(line, margin, (if (small) 44f else 64f) + index * 19f) }
         if (content.date != null) {
@@ -76,7 +77,7 @@ object LabelRenderer {
         bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
         return PrinterRaster(bitmap.width, bitmap.height, pixels)
     }
-    internal fun lines(value: String, paint: Paint, width: Float, maximum: Int): List<String> {
+    internal fun lines(value: String, paint: Paint, width: Float, maximum: Int, keepEnding: Boolean = false): List<String> {
         val clean = value.replace(Regex("\\s+"), " ").trim()
         val iterator = BreakIterator.getCharacterInstance(Locale.CHINESE).apply { setText(clean) }
         val characters = mutableListOf<String>(); var from = iterator.first(); var to = iterator.next()
@@ -87,8 +88,16 @@ object LabelRenderer {
             val line = mutableListOf<String>()
             while (next < characters.size && paint.measureText((line + characters[next]).joinToString("")) <= width) line.add(characters[next++])
             if (next < characters.size && (row == maximum - 1 || line.isEmpty())) {
-                while (line.isNotEmpty() && paint.measureText(line.joinToString("") + "…") > width) line.removeAt(line.lastIndex)
-                line.add("…"); next = characters.size
+                // Keep flavour/variant at the end of long product names, without splitting graphemes.
+                val start = next - line.size
+                val tail = if (keepEnding) characters.takeLast(minOf(4, characters.size - start - 1)).toMutableList()
+                    else mutableListOf()
+                while (tail.isNotEmpty() && paint.measureText("…" + tail.joinToString("")) > width) tail.removeAt(0)
+                val suffix = "…" + tail.joinToString("")
+                while (line.isNotEmpty() && (start + line.size >= characters.size - tail.size ||
+                        paint.measureText(line.joinToString("") + suffix) > width)) line.removeAt(line.lastIndex)
+                line.add(suffix)
+                next = characters.size
             }
             lines.add(line.joinToString(""))
         }

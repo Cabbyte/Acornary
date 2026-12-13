@@ -25,7 +25,7 @@ public final class AcornaryDreamService extends DreamService {
     private AmbientView view;
     private SensorManager sensors;
     private Sensor doubleTap;
-    private boolean running, waveEnabled;
+    private boolean running, waveEnabled, doubleTapReady;
     private static long waveCooldownUntil;
     private WaveDetector waveDetector = new WaveDetector();
     private final ContentObserver observer = new ContentObserver(handler) {
@@ -67,7 +67,7 @@ public final class AcornaryDreamService extends DreamService {
         renderLock.setReferenceCounted(false);
         sensors = getSystemService(SensorManager.class);
         for (Sensor sensor : sensors.getSensorList(Sensor.TYPE_ALL)) if ("com.google.sensor.double_touch".equals(sensor.getStringType())) { doubleTap = sensor; break; }
-        if (doubleTap != null) sensors.requestTriggerSensor(tap, doubleTap);
+        doubleTapReady = doubleTap != null && sensors.requestTriggerSensor(tap, doubleTap);
         if (getSystemService(UserManager.class).isUserUnlocked()) getContentResolver().registerContentObserver(projection, false, observer);
         try {
             hidden("setDozeScreenBrightness", new Class<?>[] { int.class }, 10);
@@ -90,7 +90,7 @@ public final class AcornaryDreamService extends DreamService {
     }
     private void launchTerminal() {
         if (!running) return;
-        try { startActivity(new Intent().setClassName("top.protium.acornary", "top.protium.acornary.MainActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)); }
+        try { startActivity(new Intent().setClassName("top.protium.acornary", "top.protium.acornary.MainActivity").putExtra("from_ambient", true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)); }
         catch (Exception error) { Log.e("AcornaryAOD", "Unable to open terminal", error); }
         wakeUp();
     }
@@ -119,7 +119,7 @@ public final class AcornaryDreamService extends DreamService {
                     rotation = c.getInt(c.getColumnIndexOrThrow("rotation")); extra = c.getInt(c.getColumnIndexOrThrow("extra"));
                     configureWave(c.getInt(c.getColumnIndexOrThrow("wave")) == 1);
                 }
-            } catch (Exception error) { status = "请打开松仓终端"; configureWave(false); }
+            } catch (Exception error) { status = "请打开松仓终端"; title = "松仓"; lines = ""; extra = 0; configureWave(false); }
         }
         private String fit(String text, float width) {
             if (paint.measureText(text) <= width) return text;
@@ -140,21 +140,27 @@ public final class AcornaryDreamService extends DreamService {
             canvas.translate(((minute % 5) - 2) * 2 * d, (((minute / 5) % 5) - 2) * 2 * d);
             float left = width * 0.06f, top = height * 0.36f, right = width * 0.50f;
             ZonedDateTime now = ZonedDateTime.now(timezone);
-            paint.setColor(0xff999999); paint.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL)); paint.setTextSize(58*d);
+            paint.setColor(0xffa4b2c4); paint.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL)); paint.setTextSize(58*d);
             canvas.drawText(now.format(DateTimeFormatter.ofPattern("HH:mm")), left, top, paint);
             paint.setTextSize(16*d); canvas.drawText(now.format(DateTimeFormatter.ofPattern("M月d日 EEEE")), left, top + 34*d, paint);
-            paint.setTextSize(15*d); canvas.drawText(fit(title, width * 0.40f), left, top + 66*d, paint);
-            paint.setTextSize(11*d); canvas.drawText(fit(status, width * 0.40f), left, top + 92*d, paint);
+            if (status.isEmpty()) return; // Clock-only privacy mode.
             paint.setTypeface(Typeface.create("sans-serif", Typeface.NORMAL));
+            paint.setTextSize(15*d); canvas.drawText(fit(title, width * 0.40f), left, top + 66*d, paint);
+            paint.setTextSize(13*d); canvas.drawText(fit(status, width * 0.40f), left, top + 91*d, paint);
+            if (doubleTapReady && !lines.isEmpty()) {
+                paint.setColor(0xff94a9dc);
+                canvas.drawText("双击打开松仓", left, top + 121*d, paint);
+            }
             int i = 0;
             for (String line : lines.split("\n")) {
                 if (i == 4) break;
                 String[] pair = line.split("\t", 2);
-                float y = top - 18*d + (i++)*46*d;
+                float y = top - 32*d + (i++)*51*d;
+                paint.setColor(0xffb2bdcc);
                 paint.setTextSize(17*d); canvas.drawText(fit(pair[0], width * 0.44f), right, y, paint);
-                if (pair.length > 1) { paint.setTextSize(11*d); canvas.drawText(fit(pair[1], width * 0.44f), right, y + 18*d, paint); }
+                if (pair.length > 1) { paint.setColor(0xff94a9bf); paint.setTextSize(13*d); canvas.drawText(fit(pair[1], width * 0.44f), right, y + 18*d, paint); }
             }
-            if (extra > 0) { paint.setTextSize(11*d); canvas.drawText("另有 " + extra + " 件", right, top + 171*d, paint); }
+            if (extra > 0) { paint.setTextSize(13*d); canvas.drawText("另有 " + extra + " 件", right, top + 171*d, paint); }
         }
     }
 }

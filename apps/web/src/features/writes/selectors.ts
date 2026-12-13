@@ -1,3 +1,4 @@
+import { Decimal } from 'decimal.js';
 import { attr, isTerminal, type ItemRecord } from '../../../../../packages/contracts/src/web.js';
 import type { CapabilityKey } from '../../../../../packages/contracts/src/read-v2.js';
 
@@ -17,11 +18,13 @@ export function supportsCapability(
 export function writeCapabilities(item: ItemRecord | undefined, profileEnabled: boolean) {
   const active =
     !!item && !isTerminal(item) && !('record_state' in item && item.record_state === 'VOID');
+  const remaining = item && attr(item, 'contents')?.remaining;
   return {
     active,
     consume:
       active &&
-      !!attr(item!, 'contents')?.remaining &&
+      !!remaining &&
+      new Decimal(remaining.value).gt(0) &&
       supportsCapability(item, 'contents', profileEnabled),
     open:
       active &&

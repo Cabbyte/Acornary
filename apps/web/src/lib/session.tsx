@@ -17,6 +17,7 @@ import {
   enrollmentReturnSearch,
   type Capabilities,
 } from './accounts';
+import styles from '../features/settings/Account.module.css';
 import { FamilySetup } from '../accounts';
 import { FormField, Notice, ActionDrawer } from '../ui/components';
 export interface Session {
@@ -61,10 +62,12 @@ export function Login({
   const [busy, setBusy] = useState(false);
   const [passwordMode, setPasswordMode] = useState(false);
   const [cap, setCap] = useState<Capabilities>();
+  const supportsPasskey = !!window.PublicKeyCredential && cap?.passkey !== false;
+  const [capError, setCapError] = useState(false);
   useEffect(() => {
     void accountRequest<Capabilities>('account/capabilities')
       .then(setCap)
-      .catch(() => {});
+      .catch(() => setCapError(true));
   }, []);
   async function done() {
     if (expectedEmail) {
@@ -84,35 +87,42 @@ export function Login({
     await onDone();
   }
   return (
-    <div className="stack">
-      <Button
-        htmlType="button"
-        disabled={busy}
-        onClick={async () => {
-          setBusy(true);
-          setError('');
-          try {
-            await signInPasskey();
-            await done();
-          } catch (e) {
-            setError(authError(e));
-          } finally {
-            setBusy(false);
-          }
-        }}
-        type="primary"
-      >
-        使用通行密钥登录
-      </Button>
-      <Button
-        htmlType="button"
-        disabled={busy}
-        onClick={() => setPasswordMode(!passwordMode)}
-        type="default"
-      >
-        使用邮箱和密码
-      </Button>
-      {passwordMode && (
+    <div className={`stack ${styles.methods}`}>
+      {supportsPasskey && !passwordMode && (
+        <>
+          <Button
+            htmlType="button"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError('');
+              try {
+                await signInPasskey();
+                await done();
+              } catch (e) {
+                setError(authError(e));
+              } finally {
+                setBusy(false);
+              }
+            }}
+            type="primary"
+          >
+            使用通行密钥登录
+          </Button>
+          <Button
+            htmlType="button"
+            disabled={busy}
+            onClick={() => {
+              setError('');
+              setPasswordMode(true);
+            }}
+            type="default"
+          >
+            使用邮箱和密码
+          </Button>
+        </>
+      )}
+      {(!supportsPasskey || passwordMode) && (
         <form
           className="stack"
           onSubmit={async (e) => {
@@ -141,6 +151,7 @@ export function Login({
         >
           <FormField label="邮箱">
             <Input
+              autoFocus={!expectedEmail && passwordMode}
               name="email"
               type="email"
               autoComplete="username"
@@ -150,20 +161,52 @@ export function Login({
             />
           </FormField>
           <FormField label="密码">
-            <Input name="password" type="password" autoComplete="current-password" required />
+            <Input
+              autoFocus={!!expectedEmail && passwordMode}
+              name="password"
+              type="password"
+              autoComplete="current-password"
+              required
+            />
           </FormField>
           <Button disabled={busy} htmlType="submit" type="primary">
             {busy ? '正在登录…' : '登录'}
           </Button>
+          {supportsPasskey && (
+            <Button
+              htmlType="button"
+              disabled={busy}
+              type="text"
+              onClick={() => {
+                setError('');
+                setPasswordMode(false);
+              }}
+            >
+              改用通行密钥
+            </Button>
+          )}
         </form>
       )}
       {error && <Notice danger>{error}</Notice>}
       {!expectedEmail && (
         <>
-          <a href={'/register' + enrollmentReturnSearch()}>
-            {cap?.registration ? '创建账号' : '查看注册状态'}
-          </a>
-          <a href={'/recover' + enrollmentReturnSearch()}>找回账号</a>
+          {capError && (
+            <p className={styles.center} role="status">
+              暂时无法确认注册和找回状态
+            </p>
+          )}
+          <div className={styles.links}>
+            {cap?.registration === false ? (
+              <span>注册暂未开放</span>
+            ) : (
+              <a href={'/register' + enrollmentReturnSearch()}>创建账号</a>
+            )}
+            {cap?.recovery === false ? (
+              <span>邮箱找回暂未开放</span>
+            ) : (
+              <a href={'/recover' + enrollmentReturnSearch()}>找回账号</a>
+            )}
+          </div>
         </>
       )}
     </div>
@@ -228,7 +271,7 @@ export function SessionGate({
         await persist('session', current);
         if (current.household_id) await persist('session:' + current.household_id, current);
       } catch {
-        setStorageError('浏览器无法保存本地缓存；关闭页面后的离线内容可能不可用。');
+        setStorageError('缓存未保存，关闭页面后可能无法离线查看。');
       }
       if (version !== generation.current) return;
       setSession(current);
@@ -262,7 +305,7 @@ export function SessionGate({
       } catch {
         /* No readable cache. */
       }
-      setError('无法连接。尚无可用的登录缓存，请联网后重试。');
+      setError('无法连接，请联网后重试。');
     });
   }, []);
   useEffect(() => {
@@ -335,7 +378,7 @@ export function SessionGate({
             </Button>
           </>
         ) : (
-          <p role="status">正在连接你的松仓…</p>
+          <p role="status">正在连接…</p>
         )}
       </main>
     );
@@ -344,10 +387,14 @@ export function SessionGate({
   if (!session.authenticated && view === 'product') return <Redirect to={loginURL()} />;
   if (!session.authenticated || (view === 'auth' && (expired || forceLogin)))
     return (
-      <main className="login">
-        <img src="/app-icon.png" width="76" height="76" alt="松仓" />
+      <main className={`login ${styles.screen}`}>
+        <img src="/app-icon.png" width="76" height="76" alt="" />
         <h1>欢迎回到松仓</h1>
-        <p>家里的每一件，都有迹可循。</p>
+        {location.pathname === '/join' || params.get('returnTo')?.startsWith('/join?') ? (
+          <p>登录后查看邀请</p>
+        ) : oauthQuery ? (
+          <p>登录后确认授权</p>
+        ) : null}
         <Login onDone={check} oauthQuery={oauthQuery} />
       </main>
     );
@@ -374,7 +421,6 @@ export function SessionGate({
       ) : view === 'inspector' && !online ? (
         <main className="auth-panel">
           <h1>数据库检查器需要联网</h1>
-          <p>此处不保存离线记录。</p>
           <a href="/items">返回松仓</a>
         </main>
       ) : (
@@ -382,7 +428,6 @@ export function SessionGate({
       )}
       {view === 'product' && expired && showLogin && (
         <ActionDrawer title="重新登录" onClose={() => setShowLogin(false)}>
-          <Notice>登录已失效，当前输入已保留。请重新登录后核对并继续。</Notice>
           <Login onDone={check} />
         </ActionDrawer>
       )}

@@ -1,0 +1,27 @@
+.nav {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--ac-space-2);
+  justify-content: space-between;
+}
+.nav a {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--ac-control-touch);
+  gap: var(--ac-space-1);
+  color: var(--ac-ink-2);
+  font-size: var(--ac-text-body-size);
+  text-decoration: none;
+}
+.nav a:hover {
+  color: var(--ac-accent);
+  text-decoration: underline;
+}
+.nav a:focus-visible {
+  outline: 2px solid var(--ac-accent);
+  outline-offset: 2px;
+}
+.nav svg {
+  transform: rotate(180deg);
+}

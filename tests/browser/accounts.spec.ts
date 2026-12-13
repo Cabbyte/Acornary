@@ -52,6 +52,7 @@ test('passkey-first registration, optional password, last credential protection,
   );
   await page.getByRole('button', { name: '创建通行密钥', exact: true }).click();
   await expect(page.getByRole('heading', { name: '需要添加密码吗？' })).toBeVisible();
+  await expect(page.getByLabel('新密码', { exact: true })).toHaveCount(0);
   const replay = await page.request.post('/api/auth/account/passkey/complete', {
     headers: { Origin: new URL(page.url()).origin },
     data: (await registrationRequest).postDataJSON(),
@@ -64,6 +65,8 @@ test('passkey-first registration, optional password, last credential protection,
   await expect(page.getByRole('heading', { name: '我的物品' })).toBeVisible();
   await page.goto('/settings/account');
   await expect(page.getByRole('button', { name: '删除通行密钥' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: '重新验证身份' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: '移除密码' })).toHaveCount(0);
   await page.getByRole('button', { name: '添加密码', exact: true }).click();
   await page.getByLabel('新密码', { exact: true }).fill('New-passkey-backup-password!');
   await page.getByLabel('再次输入密码').fill('New-passkey-backup-password!');
@@ -77,8 +80,14 @@ test('passkey-first registration, optional password, last credential protection,
   await page.getByRole('dialog').getByRole('button', { name: '移除密码', exact: true }).click();
   await expect(page.getByRole('button', { name: '删除通行密钥' })).toBeDisabled();
   await page.getByLabel('通行密钥名称').fill('我的设备');
+  const renamed = page.waitForResponse(
+    (r) => r.url().endsWith('/account/passkey/update') && r.request().method() === 'POST',
+  );
   await page.getByRole('button', { name: '保存名称' }).click();
+  expect((await renamed).ok()).toBe(true);
   await page.goto('/settings/households');
+  await expect(page.getByRole('button', { name: '重命名' })).toBeVisible();
+  await expect(page.getByRole('combobox', { name: '当前家庭' })).toHaveCount(0);
   await page.getByLabel('新家庭名称').fill('第二个家庭');
   await page.getByRole('button', { name: '创建另一个家庭' }).click();
   await expect(page.getByRole('heading', { name: '我的物品' })).toBeVisible();
@@ -115,11 +124,13 @@ test('password fallback and invitation return do not create an extra household',
   await page.getByRole('button', { name: '创建家庭', exact: true }).click();
   await expect(page.getByRole('heading', { name: '我的物品' })).toBeVisible();
   await page.goto('/settings/households');
+  await expect(page.getByText('可管理全部库存 · 7 天有效 · 限一次')).toBeVisible();
   await page.getByRole('button', { name: '创建邀请链接' }).click();
   const link = await page.getByLabel('邀请链接', { exact: true }).inputValue();
   const context = await browser.newContext({ ignoreHTTPSErrors: true });
   const guest = await context.newPage();
   await guest.goto(link);
+  await expect(guest.getByText('登录后查看邀请')).toBeVisible();
   await guest.getByRole('link', { name: '创建账号', exact: true }).click();
   await verifyEmail(guest, `guest-${randomUUID()}@example.test`);
   await newAuthenticator(guest);

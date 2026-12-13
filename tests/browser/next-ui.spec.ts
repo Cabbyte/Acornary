@@ -126,7 +126,9 @@ for (const viewport of [
     await page.setViewportSize(viewport);
     await page.goto('/items?ui=next');
     const rows = page.locator('main a[href*="/items/item_"]');
-    await expect(rows.first()).toBeVisible();
+    await expect(
+      rows.or(page.getByRole('button', { name: /^展开 .+ · \d+ 件$/ })).first(),
+    ).toBeVisible();
     await expect(page.locator('select')).toHaveCount(0);
     expect(await page.locator('body').innerText()).not.toMatch(/item_[0-9a-f]{8}-/);
     expect(
@@ -168,15 +170,20 @@ for (const viewport of [
     const row = page.locator(`main a[href^="/items/${consumable.id}?"]`);
     await row.click();
     await expect(page).toHaveURL(/\/items\/item_/);
-    await expect(page.getByRole('heading', { name: '资料', exact: true })).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: consumable.display_name, exact: true }),
+    ).toBeVisible();
+    await expect(page.locator('main header')).toContainText('尾号 ' + consumable.id.slice(-6));
+    await expect(page.getByRole('link', { name: '返回筛选结果', exact: true })).toBeVisible();
+    await expect(page.getByRole('region', { name: '物品资料', exact: true })).toBeVisible();
     await page.screenshot({
       animations: 'disabled',
       path: `output/next/detail-${viewport.width}.png`,
     });
     expect(await page.locator('body').innerText()).not.toMatch(/item_[0-9a-f]{8}-/);
     await page.getByRole('button', { name: '记录消耗', exact: true }).click();
-    await expect(page.getByLabel('本次消耗量', { exact: true })).toBeFocused();
-    await page.getByLabel('本次消耗量', { exact: true }).fill('1');
+    await expect(page.getByLabel('消耗量', { exact: true })).toBeFocused();
+    await page.getByLabel('消耗量', { exact: true }).fill('1');
     await expect(page.locator('select')).toHaveCount(0);
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
@@ -225,11 +232,79 @@ test('opaque cursors are cleared when filters change and INVALID_CURSOR returns 
   });
   await page.goto('/items?ui=next');
   await page.getByRole('button', { name: '加载更多', exact: true }).click();
-  await expect.poll(() => inputs.length).toBeGreaterThanOrEqual(3);
-  expect(inputs[1].cursor).toBe('opaque-page-token');
+  // Loading the household context can restart page one. Verify the cursor request
+  // and subsequent reset in order, independent of those initial reads.
+  await expect
+    .poll(() =>
+      inputs.some(
+        (input, i) =>
+          input.cursor === 'opaque-page-token' && i + 1 < inputs.length && !inputs[i + 1].cursor,
+      ),
+    )
+    .toBe(true);
   expect(inputs.at(-1).cursor).toBeUndefined();
   await page.getByRole('searchbox', { name: '搜索物品', exact: true }).fill('牛奶');
   await expect.poll(() => inputs.at(-1).search).toBe('牛奶');
   expect(inputs.at(-1).cursor).toBeUndefined();
   expect(new URL(page.url()).searchParams.has('cursor')).toBe(false);
+});
+
+test('attention checks every page, respects date kinds and retains location scope', async ({
+  page,
+}) => {
+  const name = '跨页提醒 ' + crypto.randomUUID().slice(0, 6);
+  const snapshot = await fixtureRead(page);
+  const place = snapshot.items.find((i: any) => i.display_name === '验收储藏室');
+  const sku = (
+    await fixtureCommand(page, 'create_catalog_node', { kind: 'SKU', name, profile: 'CONSUMABLE' })
+  ).affected_objects[0].id;
+  const create = (count: number, date_kind?: string) =>
+    fixtureCommand(page, 'create_items', {
+      catalog_node_id: sku,
+      parent_id: place.id,
+      count,
+      ...(date_kind
+        ? {
+            initial_attributes: [
+              {
+                template_id: 'lifecycle',
+                template_version: 2,
+                values: {
+                  state: 'ACTIVE',
+                  expiry: { date: '2020-02-29', date_kind },
+                },
+              },
+            ],
+          }
+        : {}),
+    });
+  for (const kind of ['USE_BY', 'BEST_BEFORE', 'ESTIMATED']) await create(1, kind);
+  await create(52);
+  await page.goto(
+    '/items?' + new URLSearchParams({ q: name, location: place.id, view: 'attention' }),
+  );
+  await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(3);
+  await expect(page.locator('main header')).toContainText('3 件 · 1 种');
+  await expect(page.locator('main small').filter({ hasText: /使用期限.*已过/ })).toHaveCount(1);
+  await expect(page.locator('main small').filter({ hasText: /最佳食用期.*已过/ })).toHaveCount(1);
+  await expect(page.locator('main small').filter({ hasText: /计划吃完.*已过/ })).toHaveCount(1);
+  await page.setViewportSize({ width: 320, height: 760 });
+  const location = page.getByRole('button', { name: '位置', exact: true });
+  await location.click();
+  const menu = page.getByRole('menu').last();
+  await expect(menu).toBeVisible();
+  const bounds = (await menu.boundingBox())!;
+  expect(bounds.x).toBeGreaterThanOrEqual(0);
+  expect(bounds.x + bounds.width).toBeLessThanOrEqual(320);
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(location).toBeFocused();
+  await location.click();
+  await page.getByRole('menuitem', { name: '全部位置', exact: true }).click();
+  await expect(page.getByRole('searchbox')).toHaveValue(name);
+  await expect(page.getByRole('button', { name: /需留意/ })).toHaveAttribute(
+    'aria-pressed',
+    'true',
+  );
+  await expect(page.locator('main a[href*="/items/item_"]')).toHaveCount(3);
 });

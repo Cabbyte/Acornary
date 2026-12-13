@@ -8,30 +8,56 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable internal fun InventoryFilters(state:TerminalState,browse:BrowseState,change:(BrowseState)->Unit,dismiss:()->Unit) {
-    var locations by remember {mutableStateOf(false)}
-    AcPanel("筛选物品",dismiss) {
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-            if(browse.filter==InventoryFilter.RECENT) {
-                Text("最近范围",style=MaterialTheme.typography.titleSmall)
-                FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {listOf(1,7,30).forEach {days->
-                    FilterChip(selected=browse.days==days,onClick={change(browse.copy(days=days))},label={Text(if(days==1) "今天" else "$days 天")},modifier=Modifier.heightIn(min=48.dp))
-                }}
-            }
-            Text("位置（含下级）",style=MaterialTheme.typography.titleSmall)
-            Box {
-                OutlinedButton(onClick={locations=true},shape=MaterialTheme.shapes.small,modifier=Modifier.heightIn(min=48.dp)) {Text(state.snapshot?.items?.find {it.id==browse.location}?.name?:"全部位置");AcIcon(AcGlyph.DOWN)}
-                DropdownMenu(expanded=locations,onDismissRequest={locations=false}) {
-                    DropdownMenuItem(text={Text("全部位置")},onClick={change(browse.copy(location=null));locations=false})
-                    state.snapshot?.items?.filter {it.is_container}?.forEach {item->DropdownMenuItem(text={Text(item.name)},onClick={change(browse.copy(location=item.id));locations=false})}
+@Composable
+internal fun InventoryFilters(state: TerminalState, browse: BrowseState, change: (BrowseState) -> Unit, dismiss: () -> Unit) {
+    var draft by remember(browse) { mutableStateOf(browse) }
+    val places = remember(state.snapshot) { state.snapshot?.items.orEmpty().filter { it.is_container }.sortedBy { it.placePath() } }
+    val count = remember(state.snapshot, draft) { visibleInventory(state, draft).size }
+    AcPanel("筛选物品", dismiss) {
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (draft.filter == InventoryFilter.RECENT) {
+                FilterGroup("最近范围", listOf("今天", "7 天", "30 天"), listOf(1, 7, 30).indexOf(draft.days)) {
+                    draft = draft.copy(days = listOf(1, 7, 30)[it])
                 }
             }
-            Text("开封状态",style=MaterialTheme.typography.titleSmall)
-            FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {listOf("全部","已开封","未开封","未记录").forEachIndexed {index,text->
-                FilterChip(selected=browse.opening==index,onClick={change(browse.copy(opening=index))},label={Text(text)},modifier=Modifier.heightIn(min=48.dp))
-            }}
+            var locations by remember { mutableStateOf(false) }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("位置（含下级）", Modifier.widthIn(min = 108.dp), style = MaterialTheme.typography.titleSmall)
+                Box {
+                    OutlinedButton(onClick = { locations = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(places.firstOrNull { it.id == draft.location }?.placePath()
+                            ?: if (draft.location == null) "全部位置" else "所选位置已变更")
+                        AcIcon(AcGlyph.DOWN)
+                    }
+                    DropdownMenu(expanded = locations, onDismissRequest = { locations = false }) {
+                        DropdownMenuItem(text = { Text("全部位置") }, onClick = { draft = draft.copy(location = null); locations = false })
+                        places.forEach { item ->
+                            DropdownMenuItem(text = { Text(item.placePath()) },
+                                onClick = { draft = draft.copy(location = item.id); locations = false })
+                        }
+                    }
+                }
+            }
+            FilterGroup("开封状态", listOf("全部", "已开封", "未开封", "未记录"), draft.opening) {
+                draft = draft.copy(opening = it)
+            }
         }
-        TextButton(onClick={change(browse.copy(days=7,location=null,opening=0))}) {Text("重置筛选")}
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            TextButton(onClick = { draft = draft.copy(days = 7, location = null, opening = 0) }) { Text("重置筛选") }
+            Button(onClick = { change(draft); dismiss() }, shape = MaterialTheme.shapes.small, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("查看 $count 件")
+            }
+        }
+    }
+}
+
+@Composable private fun FilterGroup(title: String, labels: List<String>, selected: Int, choose: (Int) -> Unit) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), itemVerticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+        Text(title, Modifier.widthIn(min = 108.dp), style = MaterialTheme.typography.titleSmall)
+        labels.forEachIndexed { index, label ->
+            FilterChip(selected = selected == index, onClick = { choose(index) },
+                label = { Text(label) }, modifier = Modifier.heightIn(min = 48.dp))
+        }
     }
 }

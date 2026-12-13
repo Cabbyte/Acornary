@@ -1,0 +1,105 @@
+.page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ac-space-4);
+  overflow-wrap: anywhere;
+  max-width: var(--ac-width-settings);
+  margin-inline: auto;
+}
+.panel {
+  background: var(--ac-surface);
+  border-radius: var(--ac-radius-panel);
+  padding-inline: clamp(12px, 3vw, 20px);
+}
+.panel > * + * {
+  border-top: 1px solid var(--ac-line);
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--ac-space-2);
+  min-height: 56px;
+  padding-block: 6px;
+  color: var(--ac-ink);
+  text-decoration: none;
+}
+.row > :first-child {
+  margin-right: auto;
+  min-width: 0;
+}
+.row > strong,
+.row > h2 {
+  font-size: var(--ac-text-row-size);
+  font-weight: 600;
+}
+.row > svg {
+  flex: none;
+  color: var(--ac-muted);
+}
+.row > button {
+  flex-shrink: 0;
+}
+.value {
+  color: var(--ac-muted);
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  max-width: 65%;
+}
+a.row:hover,
+a.row:focus-visible,
+summary.row:hover {
+  color: var(--ac-accent);
+}
+summary.row {
+  cursor: pointer;
+  list-style: none;
+}
+summary.row::-webkit-details-marker {
+  display: none;
+}
+details[open] > summary.row > svg {
+  transform: rotate(90deg);
+}
+.form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ac-space-3);
+  padding-block: var(--ac-space-4);
+}
+.form :global(.ant-form-item) {
+  margin-bottom: 0;
+  min-width: 0;
+}
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ac-space-2);
+}
+.status {
+  color: var(--ac-success);
+  padding-bottom: var(--ac-space-3);
+}
+.add:global(.ant-btn) {
+  width: var(--ac-control-touch);
+  height: var(--ac-control-touch);
+}
+.preferences {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.preferences button {
+  min-width: var(--ac-control-touch);
+  padding-inline: var(--ac-space-1);
+}
+.warning {
+  margin-left: var(--ac-space-2);
+  color: var(--ac-warning);
+}
+.meta {
+  color: var(--ac-muted);
+  font-size: var(--ac-text-body-size);
+}
+a.row > strong {
+  flex-shrink: 0;
+}

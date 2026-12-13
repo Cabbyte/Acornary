@@ -1,12 +1,14 @@
 import { PendingCatalogReviews } from './ui/catalog-review';
 import { App, Button } from 'antd';
+import { useQueryClient } from '@tanstack/react-query';
+import type { SnapshotV2 } from '../../../packages/contracts/src/read-v2';
 import type { FunctionComponent } from 'react';
 import type { RouterHistory } from '@tanstack/react-router';
 import { embeddedRuntime } from './lib/runtime';
-import { itemName, locationName, ancestors } from '../../../packages/contracts/src/web';
+import { attr, itemName, locationName, ancestors } from '../../../packages/contracts/src/web';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { expandItemId } from './lib/labels';
-import { LabelButton } from './ui/label-button';
+import { IntakeReceipt } from './features/items/components/IntakeReceipt';
 import { PrinterProvider } from './lib/printer-context';
 const LabelPrint = lazy(() => import('./ui/label-print'));
 import {
@@ -57,19 +59,21 @@ function WorkspaceContent() {
   const { data, stale, refresh, cacheWarning } = useInventory();
   const { session, online, expired, requestLogin, storageError } = useSession();
   const { message } = App.useApp();
-  const [receipt, setReceipt] = useState<{ scope: string; ids: string[] }>();
+  const [receipt, setReceipt] = useState<{
+    scope?: string;
+    household: string;
+    ids: string[];
+    path: string;
+  }>();
+  const [batchVersion, setBatchVersion] = useState(0);
+  const browseKey = `${session.cache_key}:${data.household.id}:${batchVersion}`;
   useEffect(() => setReceipt(undefined), [session.cache_key]);
-  const [connectionError, setConnectionError] = useState('');
+  const client = useQueryClient();
+  const [retrying, setRetrying] = useState(false);
   const parts = location.pathname.split('/').filter(Boolean);
   const section = parts[0] || 'items';
   const id = parts[1];
   const params = new URLSearchParams(location.searchStr);
-  const scope =
-    section === 'places'
-      ? id
-      : section === 'items' && id && id !== 'group'
-        ? (data.items.find((i) => i.id === id)?.parent_id ?? undefined)
-        : undefined;
   const action = params.get('dialog')
     ? {
         kind: params.get('dialog')!,
@@ -90,16 +94,20 @@ function WorkspaceContent() {
   useEffect(() => {
     const runtime = embeddedRuntime();
     if (!runtime) return;
-    const targetId = action?.target ?? params.get('item') ?? (id === 'group' ? parts[2] : id);
+    // Only an explicit record can be quoted. A location, a batch and a checkbox
+    // selection are browsing context, never a single object for the host.
+    const targetId = action?.ids
+      ? undefined
+      : (action?.target ?? (section === 'places' || id === 'group' ? undefined : id));
     const item = ['items', 'places'].includes(section)
       ? data.items.find((i) => i.id === targetId)
       : undefined;
     const catalog =
-      section === 'catalog' || id === 'group'
+      section === 'catalog' || id === 'group' || action?.kind === 'intake'
         ? data.catalog.find((c) => c.id === targetId)
         : undefined;
     runtime.select(
-      stale || expired
+      stale || expired || !online
         ? null
         : item
           ? {
@@ -122,7 +130,7 @@ function WorkspaceContent() {
             : null,
     );
     return () => runtime.select(null);
-  }, [location.pathname, location.searchStr, data, stale, expired]);
+  }, [location.pathname, location.searchStr, data, stale, expired, online]);
   useEffect(() => {
     embeddedRuntime()?.rememberRoute?.(location.pathname + location.searchStr);
   }, [location.pathname, location.searchStr]);
@@ -145,7 +153,7 @@ function WorkspaceContent() {
   };
   useEffect(() => {
     message.destroy();
-  }, [location.pathname]);
+  }, [location.pathname, session.cache_key]);
   let page;
   const legacyRedirect =
     section === 'i' && id
@@ -159,11 +167,12 @@ function WorkspaceContent() {
     void navigate({ to: legacyRedirect, replace: true });
     page = <Empty title="正在打开新页面…" />;
   } else if (section === 'items') {
-    if (id === 'group') page = <ItemsScreen catalogId={parts[2]} open={open} />;
+    if (id === 'group') page = <ItemsScreen key={browseKey} catalogId={parts[2]} open={open} />;
     else if (id) page = <ItemScreen id={id} open={open} />;
-    else page = <ItemsScreen open={open} />;
-  } else if (section === 'places') page = <ItemsScreen locationId={id} open={open} />;
-  else if (section === 'search') page = <ItemsScreen open={open} searchMode />;
+    else page = <ItemsScreen key={browseKey} open={open} />;
+  } else if (section === 'places')
+    page = <ItemsScreen key={browseKey} locationId={id} open={open} />;
+  else if (section === 'search') page = <ItemsScreen key={browseKey} open={open} searchMode />;
   else if (section === 'catalog') page = <CatalogScreen id={id} open={open} />;
   else if (section === 'activity') page = <ActivityScreen />;
   else if (section === 'settings')
@@ -185,7 +194,7 @@ function WorkspaceContent() {
     <Shell section={section}>
       {expired && (
         <div className="status-banner">
-          <Notice>登录已失效。缓存与输入已保留，重新登录后可继续操作。</Notice>
+          <span role="status">登录已失效</span>
           <Button onClick={requestLogin} htmlType="button" type="primary">
             重新登录
           </Button>
@@ -193,41 +202,41 @@ function WorkspaceContent() {
       )}
       {!expired && (stale || !online) && (
         <div className="status-banner">
-          <Notice>
-            离线查看 · 上次更新 {time(data.cached_at)}
-            <br />
-            已缓存目录、物品与笔记。修改需要联网。
-          </Notice>
+          <span role="status">
+            {online ? '更新失败' : '离线'} · 上次更新 {time(data.cached_at)}
+          </span>
           <Button
-            onClick={() =>
-              void refresh()
-                .then(() => setConnectionError(''))
-                .catch(() => setConnectionError('连接仍不可用，已保留缓存和输入。'))
-            }
+            loading={retrying}
+            onClick={async () => {
+              setRetrying(true);
+              try {
+                await refresh();
+              } catch {
+                // The query state above already reflects this failure.
+              } finally {
+                setRetrying(false);
+              }
+            }}
             htmlType="button"
             type="default"
           >
-            重新连接
+            {online ? '重试' : '重新连接'}
           </Button>
-          {connectionError && <Notice danger>{connectionError}</Notice>}
         </div>
       )}
       {(storageError || cacheWarning) && <Notice danger>{storageError || cacheWarning}</Notice>}
-      {!action && <PendingCatalogReviews key={session.cache_key} />}
-      {receipt?.scope === session.cache_key && receipt && (
-        <div className="status-banner">
-          <span>本次已入库 {receipt.ids.length} 件。</span>
-          <LabelButton
-            disabled={!online || stale}
-            onClick={() => open({ kind: 'print', ids: receipt.ids.join(',') })}
-          >
-            打印本次入库标签
-          </LabelButton>
-          <Button type="text" onClick={() => setReceipt(undefined)}>
-            关闭
-          </Button>
-        </div>
-      )}
+      {!action && section !== 'settings' && <PendingCatalogReviews key={session.cache_key} />}
+      {receipt &&
+        receipt.scope === session.cache_key &&
+        receipt.household === data.household.id &&
+        receipt.path === location.pathname && (
+          <IntakeReceipt
+            key={receipt.ids.join(',')}
+            ids={receipt.ids}
+            open={open}
+            close={() => setReceipt(undefined)}
+          />
+        )}
       <Suspense fallback={<p role="status">正在读取页面…</p>}>{page}</Suspense>
       {action?.kind === 'print' && (
         <Suspense fallback={<p role="status">正在准备标签预览…</p>}>
@@ -249,17 +258,43 @@ function WorkspaceContent() {
               action.kind === 'intake'
                 ? result.affected_objects.find((o) => o.kind === 'ITEM')
                 : result.affected_objects[0];
-            void message.success('已保存，库存和历史已更新');
+            if (action.kind === 'move' && action.ids) setBatchVersion((version) => version + 1);
+            if (action.kind !== 'intake') {
+              const updated =
+                action.kind === 'consume' && first
+                  ? client
+                      .getQueryData<SnapshotV2>(['inventory', session.cache_key])
+                      ?.items.find(
+                        (item) => item.id === first.id && item.revision === first.after_revision,
+                      )
+                  : undefined;
+              const feedback: Record<string, string> = {
+                move: `已移动 ${action.ids?.split(',').length ?? 1} 件`,
+                finish: '已用完',
+                consume:
+                  updated && attr(updated, 'lifecycle')?.state === 'CONSUMED'
+                    ? '已用完'
+                    : '已记录消耗',
+                open: '已记录开封',
+                note: '笔记已保存',
+                edit: '已保存修改',
+              };
+              void message.success(feedback[action.kind] ?? '已保存');
+            }
             if (action.kind === 'catalog' && action.from === 'intake' && first) {
               open({ kind: 'intake', target: first.id });
               return;
             }
             if (action.kind === 'intake' && first) {
-              setReceipt({
-                scope: session.cache_key!,
-                ids: result.affected_objects.filter((o) => o.kind === 'ITEM').map((o) => o.id),
-              });
-              void navigate({ to: `/items/${first.id}`, replace: true });
+              const ids = [
+                ...new Set(
+                  result.affected_objects.filter((o) => o.kind === 'ITEM').map((o) => o.id),
+                ),
+              ];
+              const path = ids.length > 1 ? '/items' : `/items/${first.id}`;
+              setReceipt({ scope: session.cache_key, household: data.household.id, ids, path });
+              setBatchVersion((version) => version + 1);
+              void navigate({ to: path, search: {}, replace: true });
               return;
             }
             if (action.kind === 'place' && first) {

@@ -15,7 +15,7 @@ data class BatchReview(
 /** A durable receipt, not a background/offline print queue. Only start() can submit pages. */
 class PrintJournal(
     private val dao: TerminalDao, private val repo: TerminalRepository,
-    private val printer: PrinterController, private val scope: CoroutineScope,
+    internal val printer: PrinterController, private val scope: CoroutineScope,
     private val sessionScope: () -> String? = { repo.state.value.session?.scope },
     private val readMany: suspend (List<String>, String) -> List<StockItem> = { ids, household -> repo.freshPrintItems(ids, household) },
     private val readOne: suspend (String, String) -> StockItem = { id, household -> repo.itemForLabel(id, household) },
@@ -42,7 +42,7 @@ class PrintJournal(
             if (pages.none { it.status == pendingPage || it.status == "UNCERTAIN" }) return@withContext null
             BatchReview(value, LabelSize.from(batch.size), batch.density, pages,
                 pages.filter { it.status == pendingPage }.map { it.item.id }.toSet(), batch.id, visible = false,
-                message = "上次批次已停止，不会自动继续。请核对结果后选择未完成标签。")
+                message = "上次打印已中断")
         }
         if (epoch == generation && sessionScope() == value) mutable.value = restored
     }
@@ -76,13 +76,13 @@ class PrintJournal(
                 }
                 if (epoch == generation && ticket == preparationTicket && sessionScope() == account) mutable.value = BatchReview(account, size, density, pages,
                     if (candidates.size <= 100) candidates.map { it.item.id }.toSet() else emptySet(),
-                    message = if (candidates.size > 100) "候选超过 100 件，请手动选择最多 100 件，或取消后缩小筛选范围。" else if (selection!=null && selection.isNotEmpty()) "版式已更新，请重新核对预览和已打印标记。" else null)
+                    message = if (candidates.size > 100) "每批最多 100 件" else null)
             } catch (error: Exception) { if (epoch == generation && ticket == preparationTicket) mutable.update { it?.copy(preparing = false, message = error.message ?: "无法读取本机打印记录。") } }
         }
     }
     fun toggle(id: String) {
         mutable.update { old ->
-            if (old == null || old.busy || old.preparing) old
+            if (old == null || old.busy || old.preparing || old.pages.any { it.status == "UNCERTAIN" }) old
             else {
                 val page = old.pages.find { it.item.id == id }
                 if (page == null || !page.item.canConsume || page.status == "UNCERTAIN") old
@@ -93,7 +93,7 @@ class PrintJournal(
     }
     fun selectAll() {
         mutable.update { old ->
-            if (old == null || old.busy || old.preparing) old
+            if (old == null || old.busy || old.preparing || old.pages.any { it.status == "UNCERTAIN" }) old
             else {
                 val ids = old.pages.filter { it.item.canConsume && it.status != "UNCERTAIN" }.map { it.item.id }.toSet()
                 if (ids.size > 100) old.copy(message = "当前结果超过 100 件，请缩小范围或手动选择。")
@@ -106,12 +106,14 @@ class PrintJournal(
         else { preparationTicket++; preparation?.cancel(); mutable.update { it?.copy(visible = false, preparing = false) }; action() }
     }
     fun background() { if (mutable.value?.preparing == true) { preparationTicket++; preparation?.cancel(); mutable.update { it?.copy(preparing = false, message = "核对已暂停，返回后重新点击开始。") } } }
+    private var acknowledging = false
     fun acknowledge(id: String, printed: Boolean) {
         val review = mutable.value ?: return
         val batchId = review.id ?: return
         if (review.busy || review.preparing || !current(review)) return
-        val position = review.pages.indexOfFirst { it.item.id == id && it.status == "UNCERTAIN" }
-        if (position < 0) return
+        val position = review.pages.indexOfFirst { it.status == "UNCERTAIN" }
+        if (position < 0 || review.pages[position].item.id != id || acknowledging) return
+        acknowledging = true
         val epoch = generation
         scope.launch {
             try {
@@ -119,9 +121,11 @@ class PrintJournal(
                 withContext(Dispatchers.IO) { check(dao.printPageStatus(batchId, position, status, System.currentTimeMillis()) == 1) }
                 if (epoch != generation || !current(review) || mutable.value?.id != batchId) return@launch
                 mutable.update { it?.copy(pages = it.pages.mapIndexed { index, page -> if (index == position) page.copy(status = status) else page },
-                    selected = if (printed) it.selected - id else it.selected + id, message = "已核对纸张；补打仍需点击开始。") }
+                    selected = if (printed) it.selected - id else it.selected + id,
+                    message = if (printed) null else "${id.takeLast(6)} 已加入补打") }
                 if (mutable.value?.pages?.none { it.status == "UNCERTAIN" } == true) printer.acknowledge()
-            } catch (error: Exception) { if (epoch == generation && mutable.value?.id == batchId) mutable.update { it?.copy(message = error.message ?: "未能保存核对结果。") } }
+            } catch (error: Exception) { if (epoch == generation && mutable.value?.id == batchId) mutable.update { it?.copy(message = "未能保存核对结果，请重试。") } }
+            finally { acknowledging = false }
         }
     }
     fun start() {
@@ -172,7 +176,7 @@ class PrintJournal(
                     }) }, review.density, finished = { count ->
                         withContext(Dispatchers.IO) { check(dao.printBatchStatus(id, if (count == frozen.size) "DONE" else "STOPPED") == 1) }
                         if (epoch == generation) {
-                            mutable.update { it?.copy(busy = false, selected = it.pages.filter { page -> page.status == pendingPage }.map { page -> page.item.id }.toSet(), message = if (count == frozen.size) "已完成 $count 张。" else "已停止后续打印，已完成 $count 张。") }
+                            mutable.update { it?.copy(busy = false, selected = it.pages.filter { page -> page.status == pendingPage }.map { page -> page.item.id }.toSet(), message = if (count == frozen.size) null else "已停止 · 已完成 $count 张") }
                             afterStop?.invoke(); afterStop = null
                         }
                     }, failed = { error, _ ->

@@ -9,34 +9,84 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val light = lightColorScheme(primary=Color(0xFFAB5F40), onPrimary=Color.White, primaryContainer=Color(0xFFF1E1D5), onPrimaryContainer=Color(0xFF4C2B1C),
-    secondary=Color(0xFF786251), onSecondary=Color.White, secondaryContainer=Color(0xFFF1E1D5), onSecondaryContainer=Color(0xFF4C2B1C),
-    background=Color(0xFFF4F1EE), onBackground=Color(0xFF191A1B), surface=Color.White, onSurface=Color(0xFF191A1B),
-    surfaceVariant=Color(0xFFF4F1EE), onSurfaceVariant=Color(0xFF68615C), outline=Color(0xFF95857C), outlineVariant=Color(0xFFD8D0C9), surfaceTint=Color.Transparent,
-    surfaceDim=Color(0xFFE4DDD7),surfaceBright=Color.White,surfaceContainerLowest=Color.White,surfaceContainerLow=Color(0xFFFAF8F6),
-    surfaceContainer=Color(0xFFF4F1EE),surfaceContainerHigh=Color(0xFFEDE7E1),surfaceContainerHighest=Color(0xFFE4DDD7),
-    tertiary=Color(0xFF806C4D),onTertiary=Color.White,tertiaryContainer=Color(0xFFF1E2C9),onTertiaryContainer=Color(0xFF302819),
-    inverseSurface=Color(0xFF332D29),inverseOnSurface=Color(0xFFF4F1EE),inversePrimary=Color(0xFFD69A79))
-private val dark = darkColorScheme(primary=Color(0xFFD69A79), onPrimary=Color(0xFF301B11), primaryContainer=Color(0xFF4C3022), onPrimaryContainer=Color(0xFFF8DDC9),
-    secondary=Color(0xFFCCB5A5), onSecondary=Color(0xFF30251E), secondaryContainer=Color(0xFF44352C), onSecondaryContainer=Color(0xFFF0DFD2),
-    background=Color(0xFF181716), onBackground=Color(0xFFF0EBE7), surface=Color(0xFF24211F), onSurface=Color(0xFFF0EBE7),
-    surfaceVariant=Color(0xFF2E2824), onSurfaceVariant=Color(0xFFB8ADA5), outline=Color(0xFF897B72), outlineVariant=Color(0xFF443D38), surfaceTint=Color.Transparent,
-    surfaceDim=Color(0xFF181716),surfaceBright=Color(0xFF3C3530),surfaceContainerLowest=Color(0xFF121110),surfaceContainerLow=Color(0xFF211D1A),
-    surfaceContainer=Color(0xFF29231F),surfaceContainerHigh=Color(0xFF332C27),surfaceContainerHighest=Color(0xFF3C3530),
-    tertiary=Color(0xFFD5C09B),onTertiary=Color(0xFF302819),tertiaryContainer=Color(0xFF4B3F2A),onTertiaryContainer=Color(0xFFF1E2C9),
-    inverseSurface=Color(0xFFF0EBE7),inverseOnSurface=Color(0xFF332D29),inversePrimary=Color(0xFFAB5F40))
+// Use semantic pairs so the selected text never inherits primary blue on a tinted surface.
+private val light = lightColorScheme(
+    primary = Color(0xFF2455EB), onPrimary = Color.White,
+    primaryContainer = Color(0xFFEBF1FF), onPrimaryContainer = Color(0xFF2048C4),
+    secondary = Color(0xFF2048C4), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFEBF1FF), onSecondaryContainer = Color(0xFF2048C4),
+    background = Color(0xFFF6F8FB), onBackground = Color(0xFF17212E),
+    surface = Color.White, onSurface = Color(0xFF17212E),
+    surfaceVariant = Color(0xFFF6F8FB), onSurfaceVariant = Color(0xFF536275),
+    outline = Color(0xFF738198), outlineVariant = Color(0xFFDCE3ED), surfaceTint = Color.Transparent,
+    surfaceDim = Color(0xFFE2E8F0), surfaceBright = Color.White,
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF9FAFC),
+    surfaceContainer = Color(0xFFF6F8FB), surfaceContainerHigh = Color(0xFFEFF3F8),
+    surfaceContainerHighest = Color(0xFFE2E8F0),
+    tertiary = Color(0xFF804500), onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFFFF0CE), onTertiaryContainer = Color(0xFF804500),
+    error = Color(0xFFAD2534), onError = Color.White,
+    errorContainer = Color(0xFFFFE8EC), onErrorContainer = Color(0xFFAD2534),
+    inverseSurface = Color(0xFF17212E), inverseOnSurface = Color(0xFFF6F8FB),
+    inversePrimary = Color(0xFFB9CAFF)
+)
+private val dark = darkColorScheme(
+    primary = Color(0xFFB4C6FF), onPrimary = Color(0xFF071B58),
+    primaryContainer = Color(0xFF203565), onPrimaryContainer = Color(0xFFDCE6FF),
+    secondary = Color(0xFFB4C6FF), onSecondary = Color(0xFF071B58),
+    secondaryContainer = Color(0xFF203565), onSecondaryContainer = Color(0xFFDCE6FF),
+    background = Color(0xFF10161F), onBackground = Color(0xFFEDF2FA),
+    surface = Color(0xFF171E29), onSurface = Color(0xFFEDF2FA),
+    surfaceVariant = Color(0xFF202B38), onSurfaceVariant = Color(0xFFB8C4D6),
+    outline = Color(0xFF8997AC), outlineVariant = Color(0xFF364354), surfaceTint = Color.Transparent,
+    surfaceDim = Color(0xFF10161F), surfaceBright = Color(0xFF303D50),
+    surfaceContainerLowest = Color(0xFF10161F), surfaceContainerLow = Color(0xFF171E29),
+    surfaceContainer = Color(0xFF1C2634), surfaceContainerHigh = Color(0xFF243143),
+    surfaceContainerHighest = Color(0xFF303D50),
+    tertiary = Color(0xFFFFCF87), onTertiary = Color(0xFF442700),
+    tertiaryContainer = Color(0xFF4B3010), onTertiaryContainer = Color(0xFFFFDFAC),
+    error = Color(0xFFFFBAC0), onError = Color(0xFF640012),
+    errorContainer = Color(0xFF551C29), onErrorContainer = Color(0xFFFFDADE),
+    inverseSurface = Color(0xFFEDF2FA), inverseOnSurface = Color(0xFF17212E),
+    inversePrimary = Color(0xFF2455EB)
+)
+
+@Composable
+internal fun ItemCode(code: String, modifier: Modifier = Modifier) {
+    Text(
+        text = code,
+        modifier = modifier.clearAndSetSemantics { contentDescription = "尾号 $code" },
+        style = MaterialTheme.typography.bodyMedium,
+        fontFamily = FontFamily.Monospace,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        softWrap = false
+    )
+}
+
+@Composable
+internal fun CompletionLabel(text: String) {
+    Surface(
+        color = Color(0xFFC5F65B), contentColor = Color(0xFF192915),
+        shape = MaterialTheme.shapes.small
+    ) {
+        Text(text, style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp))
+    }
+}
+
 @Composable fun AcornaryTheme(theme: String = "system", content: @Composable () -> Unit) {
     val isDark = when(theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
     fun style(size:Int,line:Int,weight:FontWeight=FontWeight.Normal)=TextStyle(fontFamily=FontFamily.SansSerif,fontSize=size.sp,lineHeight=line.sp,fontWeight=weight)
     MaterialTheme(colorScheme=if(isDark) dark else light,
         shapes=Shapes(RoundedCornerShape(8.dp),RoundedCornerShape(8.dp),RoundedCornerShape(12.dp),RoundedCornerShape(12.dp),RoundedCornerShape(12.dp)),
-        typography=Typography(titleLarge=style(18,24,FontWeight.SemiBold),titleMedium=style(16,22,FontWeight.Medium),titleSmall=style(14,20,FontWeight.Medium),
+        typography=Typography(titleLarge=style(20,26,FontWeight.SemiBold),titleMedium=style(16,22,FontWeight.Medium),titleSmall=style(14,20,FontWeight.SemiBold),
             bodyLarge=style(14,21),bodyMedium=style(14,21),bodySmall=style(12,18),labelLarge=style(14,20,FontWeight.Medium),labelMedium=style(12,16),labelSmall=style(12,16)),content=content)
 }
 enum class AcGlyph(@param:DrawableRes val resource: Int) {

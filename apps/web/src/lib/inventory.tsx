@@ -35,7 +35,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
       .then((data) => {
         if (!cancelled) setCached(data?.protocol === 2 ? { key, data } : undefined);
       })
-      .catch(() => setCacheWarning('本地缓存不可用，请保持联网。'));
+      .catch(() => setCacheWarning('本机缓存不可用'));
     return () => {
       cancelled = true;
     };
@@ -47,9 +47,7 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
     )
       return;
     setCached({ key, data: q.data });
-    void persist(`${key}:snapshot`, q.data).catch(() =>
-      setCacheWarning('缓存空间不足，本次数据尚未保存在设备上。'),
-    );
+    void persist(`${key}:snapshot`, q.data).catch(() => setCacheWarning('未能更新本机缓存'));
   }, [q.data, key]);
   const data = q.data ?? (cached?.key === key ? cached.data : undefined);
   if (!data)
@@ -61,7 +59,9 @@ export function InventoryProvider({ children }: { children: ReactNode }) {
             <Notice danger>
               {q.error instanceof ApiError
                 ? q.error.message
-                : '当前离线，尚未缓存库存。请联网后打开一次。'}
+                : online
+                  ? '库存读取失败'
+                  : '离线，暂无缓存'}
             </Notice>
             <Button onClick={() => void q.refetch()} htmlType="button" type="primary">
               重试

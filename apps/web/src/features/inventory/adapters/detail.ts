@@ -95,6 +95,7 @@ const itemContext = (
   const catalogNode = snapshot.catalog.find((record) => record.id === catalogNodeId);
   const existing = snapshot.items.find((item) => item.id === itemId);
   return {
+    timezone: snapshot.household.timezone,
     catalogName: catalogName ?? catalogNode?.name,
     profile: catalogNode?.profile ?? existing?.profile ?? null,
     ...(existing
@@ -108,6 +109,15 @@ const itemContext = (
       : {}),
   };
 };
+
+function labelDates(dates: DateFactView[], item: ItemDetailView['item']): DateFactView[] {
+  const expiry = item.facts.find((f) => f.kind === 'expiry');
+  return dates.map((date) =>
+    date.key === 'lifecycle.expiry' && expiry?.value === date.dueOn && date.label === '记录日期'
+      ? { ...date, label: expiry.label }
+      : date,
+  );
+}
 
 export function adaptItemDetail(
   raw: unknown,
@@ -127,7 +137,7 @@ export function adaptItemDetail(
     return {
       item,
       pathIds: pathIds(raw.path_ids),
-      dates,
+      dates: labelDates(dates, item),
       notes,
       attachments: Array.isArray(raw.attachments) ? raw.attachments.map(adaptAttachment) : [],
       split: splitOf(raw.split),
@@ -158,11 +168,14 @@ export function adaptItemDetail(
   return {
     item,
     pathIds: pathIds(detail.path_ids),
-    dates: Array.isArray(detail.dates)
-      ? (detail.dates as DateFact[])
-          .map(nextDateFact)
-          .filter((fact): fact is DateFactView => fact !== null)
-      : reminderToFacts(reminderOf(detail.reminder), snapshot.household.timezone, now),
+    dates: labelDates(
+      Array.isArray(detail.dates)
+        ? (detail.dates as DateFact[])
+            .map(nextDateFact)
+            .filter((fact): fact is DateFactView => fact !== null)
+        : reminderToFacts(reminderOf(detail.reminder), snapshot.household.timezone, now),
+      item,
+    ),
     notes,
     attachments: Array.isArray(detail.attachments)
       ? (detail.attachments as AttachmentSummaryV2[]).map(adaptAttachment)

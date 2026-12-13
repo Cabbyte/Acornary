@@ -1,4 +1,5 @@
 import { Decimal } from 'decimal.js';
+import { label } from './presentation.js';
 import {
   ancestors,
   attr,
@@ -38,7 +39,11 @@ export const visibleProducts = (data: InventoryData) =>
       attr(c, 'catalog')?.visibility !== 'HIDDEN',
   );
 export const fullPath = (id: string | null, data: Pick<InventoryData, 'catalog' | 'items'>) =>
-  ['全部位置', ...ancestors(id, data.items).map((i) => itemName(i, data))].join(' / ');
+  id
+    ? ancestors(id, data.items)
+        .map((i) => itemName(i, data))
+        .join(' / ') || '位置待核对'
+    : '未指定位置';
 export const categoryPath = (sku: CatalogRecord, data: InventoryData) =>
   ancestors(sku.parent_id, data.catalog)
     .map((c) => c.name)
@@ -81,11 +86,11 @@ export function searchInventory(
 }
 export const physicalItems = (items: ItemRecord[]) => items.filter((i) => !isContainer(i));
 export function consumptionError(value: string, remaining?: { value: string; unit: string }) {
-  if (!remaining) return '剩余量未记录，请先补充已知数量。';
-  if (!value) return '请输入本次消耗量。';
-  if (!/^(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(value)) return '请输入有效的正数。';
+  if (!remaining?.unit) return '请先补充余量和单位';
+  if (!value) return '请输入消耗量';
+  if (!/^-?(0|[1-9][0-9]*)(\.[0-9]+)?$/.test(value)) return '请输入有效数字';
   const amount = new Decimal(value);
-  if (!amount.isFinite() || amount.lte(0)) return '本次消耗量须大于 0。';
-  if (amount.gt(remaining.value)) return '本次消耗量超过当前剩余量。';
+  if (!amount.isFinite() || amount.lte(0)) return '请输入大于 0 的数';
+  if (amount.gt(remaining.value)) return `最多 ${remaining.value} ${label(remaining.unit)}`;
   return '';
 }

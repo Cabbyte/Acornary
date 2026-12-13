@@ -7,28 +7,19 @@ export function MoveSheet({
   values,
   onChange,
   locations,
-  currentPaths,
   error,
+  catalog,
 }: WriteFieldsProps & {
   locations: LocationOption[];
-  currentPaths: string[];
   error?: string;
+  catalog?: boolean;
 }) {
-  const destination = locations.find((location) => location.value === values.parent)?.title;
   return (
     <div className={styles.fields}>
-      <section className={styles.context}>
-        <span>当前位置</span>
-        <ul>
-          {currentPaths.map((path, index) => (
-            <li key={index}>{path}</li>
-          ))}
-        </ul>
-      </section>
       <Field
-        label="目标位置"
+        label="移至"
         required
-        hint="搜索位置名称或展开位置树。移动整件实物。"
+        className={styles.plainLabel}
         error={values.destinationChosen === 'true' ? error : undefined}
       >
         <TreeSelect
@@ -37,21 +28,18 @@ export function MoveSheet({
           treeNodeFilterProp="title"
           treeDefaultExpandAll
           treeDataSimpleMode
-          placeholder="选择目标位置"
+          placeholder={catalog ? '选择分类' : '选择位置'}
           value={values.destinationChosen === 'true' ? values.parent : undefined}
-          treeData={[{ id: '', pId: null, value: '', title: '未指定位置' }, ...locations]}
+          treeData={[
+            { id: '', pId: null, value: '', title: catalog ? '顶层目录' : '未指定位置' },
+            ...locations,
+          ]}
           onChange={(value) => {
             onChange('parent', value);
             onChange('destinationChosen', 'true');
           }}
         />
       </Field>
-      <section className={styles.preview} aria-live="polite">
-        <span>确认移至</span>
-        <strong>
-          {values.destinationChosen === 'true' ? destination || '未指定位置' : '尚未选择'}
-        </strong>
-      </section>
     </div>
   );
 }

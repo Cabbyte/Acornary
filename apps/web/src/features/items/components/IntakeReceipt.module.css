@@ -1,0 +1,86 @@
+.receipt {
+  padding: 16px;
+  max-width: var(--ac-width-detail);
+  background: var(--ac-surface);
+  border: 1px solid var(--ac-line);
+  border-radius: var(--ac-radius-panel);
+  margin: 0 auto 20px;
+  overflow-wrap: anywhere;
+}
+.title,
+.actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.title strong {
+  font-size: 17px;
+}
+.batch small {
+  color: var(--ac-muted);
+  font-size: 14px;
+}
+.title button {
+  flex-shrink: 0;
+  width: 44px;
+  padding: 0;
+}
+.title button:last-child {
+  margin-left: auto;
+}
+.title button[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+.done {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 27px;
+  height: 27px;
+  background: var(--ac-complete);
+  color: var(--ac-complete-ink);
+  border-radius: 50%;
+  font-size: 18px;
+  font-weight: 700;
+}
+.actions a {
+  color: var(--ac-accent-hover);
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 44px;
+  font-size: 14px;
+}
+.batch ol {
+  max-height: min(42dvh, 340px);
+  padding-left: 24px;
+  overflow: auto;
+  margin: 0;
+}
+.batch a {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 48px;
+  padding: 6px 0;
+  border-top: 1px solid var(--ac-line);
+}
+.actions {
+  flex-wrap: wrap;
+  margin-top: 6px;
+  gap: 6px 12px;
+}
+@media (max-width: 540px) {
+  .receipt {
+    padding: 12px;
+  }
+  .actions {
+    gap: 4px 8px;
+  }
+  .title strong {
+    font-size: 16px;
+  }
+  .actions button:global(.ant-btn) {
+    padding: 0 10px;
+    font-size: 14px;
+  }
+}

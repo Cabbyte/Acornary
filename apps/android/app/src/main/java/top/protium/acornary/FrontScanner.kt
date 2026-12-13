@@ -23,10 +23,10 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** One camera session, no saved frames. All control/state callbacks run on the main executor. */
 @androidx.annotation.OptIn(ExperimentalGetImage::class, ExperimentalCamera2Interop::class)
-class FrontScanner(
+internal class FrontScanner(
     private val context: Context, private val owner: LifecycleOwner, private val preview: PreviewView,
     private val automaticZoom: () -> Boolean, private val zoomChanged: (Float, Float) -> Unit,
-    private val result: (String) -> Unit, private val error: (String) -> Unit,
+    private val result: (LabelMatch) -> Unit, private val error: (String) -> Unit,
 ) {
     private val running = AtomicBoolean(true)
     private val recognized = AtomicBoolean(false)
@@ -83,8 +83,13 @@ class FrontScanner(
                         try {
                             reader.process(InputImage.fromMediaImage(media, frame.imageInfo.rotationDegrees))
                                 .addOnSuccessListener(main) { codes ->
-                                    if (running.get() && !recognized.get()) codes.firstNotNullOfOrNull { it.rawValue }?.let {
-                                        recognized.set(true); result(it)
+                                    if (running.get() && !recognized.get()) {
+                                        val values = codes.mapNotNull { it.rawValue?.takeIf(String::isNotBlank) }
+                                        if (values.isNotEmpty()) {
+                                            val match = chooseLabel(values)
+                                            if (match.stopsScan) recognized.set(true)
+                                            result(match)
+                                        }
                                     }
                                 }.addOnFailureListener(main) { if (running.get()) error("识别暂时不可用，请重试。") }
                                 .addOnCompleteListener { frame.close() }

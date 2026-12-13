@@ -4,38 +4,41 @@
  */
 /* prettier-ignore */
 :root {
-  --ac-paper: #F6F0E6;
-  --ac-surface: #FFFCF6;
+  --ac-paper: #F6F8FB;
+  --ac-surface: #FFFFFF;
   --ac-surface-raised: #FFFFFF;
-  --ac-ink: #2B2420;
-  --ac-ink-2: #51463D;
-  --ac-muted: #68615C;
-  --ac-line: #E8DFD2;
-  --ac-line-strong: #D8C9B8;
-  --ac-accent: #AB5F40;
-  --ac-accent-hover: #965136;
-  --ac-accent-soft: #F5E5D8;
-  --ac-success: #5F7358;
-  --ac-success-soft: #E8EFE4;
-  --ac-warning: #A9742A;
-  --ac-warning-soft: #F6EAD6;
-  --ac-danger: #A33828;
-  --ac-danger-soft: #F7E2DC;
-  --ac-info: #4F6B7A;
-  --ac-info-soft: #E4EDF0;
-  --ac-cat-food: #F3E6D5;
-  --ac-cat-food-ink: #7A541F;
-  --ac-cat-clothing: #F3E1E1;
-  --ac-cat-clothing-ink: #8B4A4A;
-  --ac-cat-device: #E2ECF0;
-  --ac-cat-device-ink: #3F5F6E;
-  --ac-cat-cleaning: #E8EFE4;
-  --ac-cat-cleaning-ink: #526A4A;
-  --ac-cat-neutral: #EEE7DC;
-  --ac-cat-neutral-ink: #6E5A3C;
+  --ac-ink: #17212E;
+  --ac-ink-2: #334358;
+  --ac-muted: #536275;
+  --ac-line: #E3E8EF;
+  --ac-line-strong: #73829A;
+  --ac-accent: #2455EB;
+  --ac-accent-hover: #2048C4;
+  --ac-accent-soft: #EBF1FF;
+  --ac-accent-active: #173798;
+  --ac-complete: #C5F65B;
+  --ac-complete-ink: #192915;
+  --ac-success: #165D4D;
+  --ac-success-soft: #DCFAE9;
+  --ac-warning: #804500;
+  --ac-warning-soft: #FFF0CE;
+  --ac-danger: #AD2534;
+  --ac-danger-soft: #FFE8EC;
+  --ac-info: #2048C4;
+  --ac-info-soft: #EBF1FF;
+  --ac-cat-food: #FFEADB;
+  --ac-cat-food-ink: #A53E0D;
+  --ac-cat-clothing: #F0E9FF;
+  --ac-cat-clothing-ink: #6C3CC2;
+  --ac-cat-device: #E3EFFF;
+  --ac-cat-device-ink: #2058AD;
+  --ac-cat-cleaning: #D9F8F3;
+  --ac-cat-cleaning-ink: #066860;
+  --ac-cat-neutral: #EAF0F7;
+  --ac-cat-neutral-ink: #455970;
 
   --ac-font-sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-  --ac-font-display: "Songti SC", "STSong", "SimSun", serif;
+  --ac-font-display: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
 
   --ac-space-1: 4px;
   --ac-space-2: 8px;
@@ -45,8 +48,8 @@
   --ac-space-6: 32px;
   --ac-space-7: 48px;
 
-  --ac-control-sm: 28px;
-  --ac-control-md: 36px;
+  --ac-control-sm: 32px;
+  --ac-control-md: 38px;
   --ac-control-touch: 44px;
 
   --ac-row-desktop: 64px;
@@ -56,7 +59,7 @@
   --ac-radius-panel: 12px;
   --ac-radius-pill: 999px;
 
-  --ac-text-display-size: 28px;
+  --ac-text-display-size: 26px;
   --ac-text-display-line-height: 1.25;
   --ac-text-display-weight: 600;
   --ac-text-title-size: 20px;
@@ -71,7 +74,7 @@
   --ac-text-micro-size: 12px;
   --ac-text-micro-line-height: 1.4;
   --ac-text-micro-weight: 500;
-  --ac-text-eyebrow-size: 10px;
+  --ac-text-eyebrow-size: 12px;
   --ac-text-eyebrow-line-height: 1.2;
   --ac-text-eyebrow-weight: 600;
 

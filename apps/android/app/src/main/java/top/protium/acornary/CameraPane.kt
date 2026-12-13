@@ -10,6 +10,8 @@ import androidx.camera.view.PreviewView
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -30,8 +32,13 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit, onReset: (
     val lifecycle = LocalLifecycleOwner.current
     val lifecycleState by lifecycle.lifecycle.currentStateAsState()
     var allowed by remember { mutableStateOf(false) }
-    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { allowed = it }
+    var denied by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        allowed = it
+        denied = !it
+    }
     var result by remember { mutableStateOf<String?>(null) }
+    var itemRead by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
     var automaticZoom by remember { mutableStateOf(true) }
@@ -45,36 +52,47 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit, onReset: (
     LaunchedEffect(lifecycleState) {
         allowed = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
-    val active = allowed && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && result == null && error == null
+    val active = allowed && lifecycleState.isAtLeast(Lifecycle.State.RESUMED) && !itemRead && result == null && error == null
     DisposableEffect(active) { currentActive(active); onDispose { currentActive(false) } }
-    LaunchedEffect(active, attempt) { if (active) { delay(120_000); result = "扫描已暂停，点击继续后再次开启相机。" } }
-    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    LaunchedEffect(active, attempt) { if (active) { delay(120_000); result = "扫描已暂停" } }
+    Column(Modifier.fillMaxSize().then(if (active) Modifier else Modifier.verticalScroll(rememberScrollState())), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (!allowed) {
-            Text("前置摄像头扫码", style = MaterialTheme.typography.titleMedium)
-            Text("相机只在此页面开启，不保存或上传图像。")
+            Text("前摄扫码", style = MaterialTheme.typography.titleMedium)
+            Text("图像不保存、不上传。")
             Button(onClick = { permission.launch(Manifest.permission.CAMERA) }) { Text("允许使用相机") }
-            TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) { Text("打开权限设置") }
+            if (denied) TextButton(onClick = { context.startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))) }) { Text("打开权限设置") }
         } else {
             if (active) {
+                var showHint by remember { mutableStateOf(false) }
+                var showFocusTip by remember { mutableStateOf(false) }
+                LaunchedEffect(attempt) { delay(6_000); showFocusTip = true }
+                LaunchedEffect(showHint) { if (showHint) { delay(2500); showHint = false } }
                 val preview = remember { PreviewView(context).apply {
                     implementationMode = PreviewView.ImplementationMode.COMPATIBLE
                     scaleType = PreviewView.ScaleType.FIT_CENTER
                 } }
                 DisposableEffect(lifecycle, preview, attempt) {
                     var listening = true
+                    var hinted = false
                     val currentAttempt = attempt
                     val capture = FrontScanner(context, lifecycle, preview, { currentAuto },
                         { ratio, maximum -> zoom = ratio; maxZoom = maximum },
-                        scan@{ raw ->
-                            if (!listening || currentAttempt != attempt || result != null) return@scan
-                            listening = false
-                            val id = ItemLink.parse(raw)
-                            result = when {
-                                id != null -> "已识别物品，详情显示在右侧。"
-                                raw.startsWith("acornary:print-test:") -> "打印测试二维码已识别，前摄可以正常扫码。"
-                                else -> "不是有效的松仓物品二维码。"
+                        scan@{ match ->
+                            if (!listening || currentAttempt != attempt || result != null || itemRead) return@scan
+                            listening = !match.stopsScan
+                            when (match) {
+                                is LabelMatch.Item -> {
+                                    itemRead = true
+                                    currentItem(match.id)
+                                }
+                                LabelMatch.PrintTest -> result = "已识别测试标签"
+                                LabelMatch.MultipleItems -> error = "请只对准一张标签"
+                                LabelMatch.Unrelated -> {
+                                    if (hinted) return@scan
+                                    hinted = true
+                                    showHint = true
+                                }
                             }
-                            if (id != null) currentItem(id)
                         }, { if(listening) error = it })
                     session = capture; capture.start()
                     onDispose { listening=false; session = null; capture.close() }
@@ -85,7 +103,12 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit, onReset: (
                     })
                 }
                 Row(Modifier.fillMaxWidth(),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically) {
-                    Text("点按对焦 · 距离约 10–20 cm",Modifier.weight(1f),style=MaterialTheme.typography.bodySmall,color=MaterialTheme.colorScheme.onSurfaceVariant)
+                    Box(Modifier.weight(1f)) {
+                        if (showHint || showFocusTip) Text(
+                            if (showHint) "非松仓标签" else "点按对焦 · 10–20 cm",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Box {
                         TextButton(onClick={zoomMenu=true}) {Text(if(automaticZoom) "自动 · ${String.format(Locale.ROOT,"%.1f",zoom)}×" else "${String.format(Locale.ROOT,"%.1f",zoom)}×");AcIcon(AcGlyph.DOWN)}
                         DropdownMenu(expanded=zoomMenu,onDismissRequest={zoomMenu=false}) {
@@ -95,8 +118,10 @@ fun CameraPane(onItem: (String) -> Unit, onActive: (Boolean) -> Unit, onReset: (
                     }
                 }
             } else {
-                Text(error ?: result ?: "相机已暂停", style = MaterialTheme.typography.bodyLarge)
-                Button(onClick = { onReset(); error = null; result = null; attempt++ }) { Text("继续扫描") }
+                if (!itemRead) Text(error ?: result ?: "相机已暂停", style = MaterialTheme.typography.bodyLarge)
+                Button(onClick = { onReset(); itemRead = false; error = null; result = null; attempt++ }) {
+                    Text(if (itemRead) "扫描下一件" else "继续扫描")
+                }
             }
         }
     }

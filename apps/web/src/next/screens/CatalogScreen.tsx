@@ -1,3 +1,8 @@
+import { ItemCode } from '../../ui/ItemCode';
+import { itemCodes } from '../../features/items/selectors/items.js';
+import { ScreenBack } from './ScreenBack';
+import { detailLink } from './return-route.js';
+import { isTerminal, isContainer } from '../../../../../packages/contracts/src/web.js';
 import { useInventory } from '../../lib/inventory.js';
 import { Drawer } from 'antd';
 import { useQueryClient } from '@tanstack/react-query';
@@ -20,8 +25,25 @@ import { useInventoryView } from '../../features/inventory/view.js';
 import type { Action } from '../../ui/forms';
 import { Icon } from '../../ui/icons/Icon.js';
 import { categoryIcon, categoryTone } from '../../ui/icons/category.js';
-import { Button, EmptyState, PageHeader } from '../../ui/primitives/index.js';
+import { Button, EmptyState, PageHeader, Section } from '../../ui/primitives/index.js';
 import styles from './CatalogScreen.module.css';
+
+function withinCategory(
+  node: CatalogView,
+  active: string,
+  catalog: ReadonlyMap<string, CatalogView>,
+) {
+  if (!active) return true;
+  if (active === UNCATEGORIZED) return node.parentId === null;
+  const seen = new Set<string>();
+  let parent = node.parentId;
+  while (parent && !seen.has(parent)) {
+    if (parent === active) return true;
+    seen.add(parent);
+    parent = catalog.get(parent)?.parentId ?? null;
+  }
+  return false;
+}
 
 export function CatalogScreen({ id, open }: { id?: string; open: (action: Action) => void }) {
   const location = useLocation();
@@ -29,10 +51,16 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
   const params = readCoreSearch(location.searchStr);
   const search = params.q ?? '';
   const setSearch = (q: string) =>
-    void navigate({ to: location.pathname, search: { ...params, q: q || undefined } });
+    void navigate({
+      to: location.pathname,
+      search: { ...params, q: q || undefined },
+      replace: true,
+      resetScroll: false,
+    });
   const view = useInventoryView();
-  const { data: inventory } = useInventory();
-  const { session } = useSession();
+  const codes = useMemo(() => itemCodes(view.items), [view.items]);
+  const { data: inventory, stale, refresh } = useInventory();
+  const { session, online, expired } = useSession();
   const client = useQueryClient();
   const browseKey = ['catalog-browse', session.cache_key, view.household.id];
   const saved = client.getQueryData<{ query: string; expanded: string[] }>(browseKey);
@@ -67,25 +95,40 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
     />
   );
 
-  const catalogQuery = useCatalogQuery({
-    kind: 'SKU',
-    limit: 100,
-    ...(selected?.kind === 'SKU'
-      ? { catalog_subtree_id: id }
-      : category
-        ? { catalog_subtree_id: category.id }
-        : {}),
-    ...(search.trim() ? { search: search.trim() } : {}),
-  });
+  const catalogQuery = useCatalogQuery(
+    {
+      kind: 'SKU',
+      limit: 100,
+      ...(category ? { catalog_subtree_id: category.id } : {}),
+      ...(search.trim() ? { search: search.trim() } : {}),
+    },
+    { enabled: selected?.kind !== 'SKU' && active !== UNCATEGORIZED && !stale },
+  );
 
+  const catalogById = useMemo(
+    () => new Map(view.catalog.map((node) => [node.id, node])),
+    [view.catalog],
+  );
+  const availableIds = useMemo(
+    () =>
+      new Set(
+        inventory.items
+          .filter((item) => !isTerminal(item) && !isContainer(item))
+          .map((item) => item.id),
+      ),
+    [inventory.items],
+  );
+  const local = active === UNCATEGORIZED || stale;
   const nodes = useMemo(
     () =>
-      (active === UNCATEGORIZED
+      (local
         ? view.catalog.filter(
             (node) =>
               node.kind === 'SKU' &&
               node.id !== inventory.container_catalog_id &&
-              node.parentId === null &&
+              node.recordState !== 'VOID' &&
+              !node.oneOff &&
+              withinCategory(node, active, catalogById) &&
               !node.attributes.some(
                 (a) => a.template_id === 'catalog' && a.values.visibility === 'HIDDEN',
               ),
@@ -94,7 +137,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
       )
         .filter(
           (node) =>
-            active !== UNCATEGORIZED ||
+            !local ||
             !search.trim() ||
             [
               node.name,
@@ -108,15 +151,19 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
               .includes(search.trim().toLocaleLowerCase()),
         )
         .sort((left, right) => left.name.localeCompare(right.name, 'zh-CN')),
-    [catalogQuery.nodes, active, search, view.catalog, inventory.container_catalog_id],
+    [
+      catalogQuery.nodes,
+      active,
+      search,
+      view.catalog,
+      inventory.container_catalog_id,
+      local,
+      catalogById,
+    ],
   );
   const groups = useMemo(
     () => new Map(view.groups.map((group) => [group.id, group])),
     [view.groups],
-  );
-  const catalogById = useMemo(
-    () => new Map(view.catalog.map((node) => [node.id, node])),
-    [view.catalog],
   );
   const entries = useMemo(
     () =>
@@ -137,87 +184,234 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
   );
   const filtered = entries;
 
-  const total = active === UNCATEGORIZED ? nodes.length : catalogQuery.matchingCount;
-  const ready = !catalogQuery.isLoading && !catalogQuery.isError;
+  const total = local ? nodes.length : catalogQuery.matchingCount;
+  const ready =
+    local || (!catalogQuery.isLoading && !catalogQuery.isPlaceholderData && !catalogQuery.isError);
   const searching = search.trim().length > 0;
-  const subtitle = catalogQuery.isLoading
-    ? '正在读取商品目录…'
-    : catalogQuery.isError
-      ? '暂时无法读取'
-      : `${total} 款商品`;
+  const subtitle = local
+    ? total + ' 款商品'
+    : catalogQuery.isLoading || catalogQuery.isPlaceholderData
+      ? '正在读取商品目录…'
+      : catalogQuery.isError
+        ? '暂时无法读取'
+        : `${total} 款商品`;
 
+  const writable = online && !expired && !stale && session.can_write !== false;
+  const origin = location.pathname + location.searchStr;
+  if (id && !selected)
+    return (
+      <div className={styles.detail}>
+        <ScreenBack catalog />
+        <EmptyState
+          title="此商品或分类暂时不可用"
+          description="请检查当前家庭，或刷新库存后重试。"
+          action={
+            online && (
+              <Button variant="secondary" onClick={() => void refresh().catch(() => {})}>
+                刷新库存
+              </Button>
+            )
+          }
+        />
+      </div>
+    );
+  if (selected?.kind === 'SKU') {
+    const path = categoryPath(selected, catalogById);
+    const group = groups.get(selected.id);
+    const product = selected.attributes.find(
+      (a) => a.template_id === 'product' && a.status === 'KNOWN',
+    )?.values;
+    const profile =
+      selected.profile &&
+      {
+        CONSUMABLE: '消耗品',
+        DURABLE: '耐用品',
+        WEARABLE: '衣物与穿戴用品',
+        SPACE: '位置与收纳容器',
+        MISC: '一般物品',
+      }[selected.profile];
+    const editable =
+      writable &&
+      selected.recordState !== 'VOID' &&
+      !selected.oneOff &&
+      selected.id !== inventory.container_catalog_id;
+    const instances = view.items.filter(
+      (item) =>
+        item.skuId === selected.id && item.recordState !== 'VOID' && availableIds.has(item.id),
+    );
+    const currentCount = group?.currentCount;
+    const shared = [
+      ['商品类型', profile],
+      ['品牌', product?.brand],
+      ['规格', product?.specification],
+      ['型号', product?.model],
+      ['条码', Array.isArray(product?.barcodes) ? product.barcodes.join(' · ') : null],
+    ].filter((line): line is [string, string] => typeof line[1] === 'string' && !!line[1].trim());
+    return (
+      <div className={styles.detail}>
+        <ScreenBack catalog />
+        <PageHeader
+          title={selected.name}
+          subtitle={path.length ? path.join(' / ') : '未分类'}
+          actions={
+            editable && (
+              <Button onClick={() => open({ kind: 'intake', target: selected.id })}>
+                <Icon name="plus" size={16} />
+                补货
+              </Button>
+            )
+          }
+        />
+        {selected.recordState === 'VOID' && <p role="status">此商品已作废。</p>}
+        {selected.redactedPaths.length > 0 && <p role="status">部分资料已隐藏。</p>}
+        <Section
+          title={
+            currentCount === undefined
+              ? '在库'
+              : `在库 ${currentCount} 件` + (group?.locations ? ` · ${group.locations} 处` : '')
+          }
+          action={
+            instances.length > 3 && (
+              <Link
+                className={styles.detailLink}
+                {...detailLink('/items/group/' + selected.id, origin)}
+              >
+                查看全部
+              </Link>
+            )
+          }
+        >
+          {instances.length ? (
+            <ul className={styles.list}>
+              {instances.slice(0, 3).map((item) => {
+                const fields = item.facts.filter(
+                  (f) =>
+                    f.kind === 'opening' ||
+                    f.kind === 'remaining' ||
+                    f.kind === 'expiry' ||
+                    f.kind === 'deadline',
+                );
+                return (
+                  <li key={item.id}>
+                    <Link className={styles.instance} {...detailLink('/items/' + item.id, origin)}>
+                      <div>
+                        <strong>
+                          {item.name !== selected.name && item.name + ' '}
+                          <ItemCode value={codes.get(item.id) ?? item.id.slice(-6)} />
+                        </strong>
+                        <span>{item.location.label}</span>
+                      </div>
+                      <span>
+                        {fields
+                          .map(
+                            (f) =>
+                              (f.kind === 'expiry' || f.kind === 'deadline' ? f.label + ' ' : '') +
+                              f.value,
+                          )
+                          .join(' · ')}
+                      </span>
+                      <Icon name="chevron-right" size={16} />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className={styles.detailHint}>
+              {currentCount ? '当前摘要没有可核对的实物，请刷新库存。' : '暂无库存'}
+            </p>
+          )}
+        </Section>
+        <Section title="商品资料">
+          {shared.length > 0 ? (
+            <dl className={styles.shared}>
+              {shared.map(([label, value]) => (
+                <div key={label}>
+                  <dt>{label}</dt>
+                  <dd>{value}</dd>
+                </div>
+              ))}
+            </dl>
+          ) : (
+            <p className={styles.detailHint}>{keySpec(selected) || '暂无商品资料'}</p>
+          )}
+          {editable && (
+            <div className={styles.edits}>
+              <Button
+                variant="secondary"
+                onClick={() => open({ kind: 'rename', target: selected.id })}
+              >
+                编辑商品定义
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() =>
+                  open({ kind: 'attributes', target: selected.id, template: 'product' })
+                }
+              >
+                编辑商品资料
+              </Button>
+            </div>
+          )}
+        </Section>
+      </div>
+    );
+  }
+  const path = category
+    ? [...categoryPath(category, catalogById), category.name].join(' / ')
+    : active === UNCATEGORIZED
+      ? '未分类'
+      : '全部商品';
   return (
     <div className={styles.page} ref={measurement.ref}>
+      {selected?.kind === 'GROUP' && <ScreenBack catalog />}
       <PageHeader
-        back={
-          selected?.kind === 'SKU'
-            ? {
-                label: '返回商品目录',
-                href: (() => {
-                  const value = new URLSearchParams(location.searchStr).get('returnTo');
-                  return value?.startsWith('/catalog?') ? value : '/catalog';
-                })(),
-              }
-            : undefined
-        }
         title={selected?.name ?? '商品目录'}
         subtitle={subtitle}
         actions={
-          <Button variant="primary" onClick={() => open({ kind: 'catalog' })}>
-            <Icon name="plus" size={15} />
-            新增商品
-          </Button>
+          writable && (
+            <>
+              <Button
+                variant="secondary"
+                onClick={() => open({ kind: 'catalog', from: 'group', parent: category?.id })}
+              >
+                新增分类
+              </Button>
+              <Button
+                variant="primary"
+                onClick={() => open({ kind: 'catalog', parent: category?.id })}
+              >
+                <Icon name="plus" size={15} />
+                新增商品
+              </Button>
+            </>
+          )
         }
       />
-
-      {selected?.kind === 'SKU' && (
-        <section aria-label="商品共有资料">
-          <p>{keySpec(selected) || '尚未补充规格'}</p>
-          <Button variant="secondary" onClick={() => open({ kind: 'rename', target: selected.id })}>
-            编辑商品定义
-          </Button>{' '}
-          <Button
-            variant="secondary"
-            onClick={() => open({ kind: 'attributes', target: selected.id, template: 'product' })}
-          >
-            编辑商品共有资料
-          </Button>{' '}
-          {selected.kind === 'SKU' && (
-            <Button onClick={() => open({ kind: 'intake', target: selected.id })}>新增实物</Button>
-          )}
-          <p>
-            <Link to={`/items/group/${selected.id}`} search={{ ui: 'next' }}>
-              查看实物
-            </Link>
-          </p>
-        </section>
-      )}
-      {selected?.kind !== 'SKU' && (
-        <>
-          <p aria-label="当前商品分类">
-            {category
-              ? [...categoryPath(category, catalogById), category.name].join(' / ')
-              : active === UNCATEGORIZED
-                ? '未分类'
-                : '全部商品'}
-          </p>
-          {!inline && (
-            <Button variant="secondary" onClick={() => setTreeOpen(true)}>
-              分类
-            </Button>
-          )}
-          <Drawer
-            title="选择分类"
-            open={treeOpen && !inline}
-            onClose={() => setTreeOpen(false)}
-            width="min(360px, 100vw)"
-          >
-            {tree}
-          </Drawer>
-        </>
-      )}
+      <div className={styles.breadcrumb}>
+        {!inline && (
+          <Button variant="secondary" onClick={() => setTreeOpen(true)}>
+            <Icon name="filter" size={16} />
+            分类
+          </Button>
+        )}
+        <p aria-label="当前商品分类">{path}</p>
+        {active && (
+          <Button variant="quiet" onClick={() => chooseCategory('')}>
+            清除分类
+          </Button>
+        )}
+      </div>
+      <Drawer
+        title="选择分类"
+        open={treeOpen && !inline}
+        onClose={() => setTreeOpen(false)}
+        size="min(360px, 100vw)"
+      >
+        {tree}
+      </Drawer>
       <InventoryColumns
-        inline={inline && selected?.kind !== 'SKU'}
+        inline={inline}
         width={panel.width}
         max={320}
         onResize={panel.setWidth}
@@ -232,7 +426,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
               type="search"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="搜索商品、品牌或分类"
+              placeholder="搜索商品、品牌或规格"
               aria-label="搜索商品"
               enterKeyHint="search"
             />
@@ -249,12 +443,12 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
           </div>
           {ready && nodes.length > 0 && searching && (
             <p className={styles.resultCount} aria-live="polite">
-              找到 {filtered.length} 款
+              找到 {total} 款
             </p>
           )}
         </div>
 
-        {ready && catalogQuery.stale && (
+        {!local && ready && catalogQuery.stale && (
           <div className={styles.banner} role="status">
             <span>有新变更，刷新查看最新</span>
             <Button variant="secondary" size="sm" onClick={() => void catalogQuery.refetch()}>
@@ -263,7 +457,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
           </div>
         )}
 
-        {catalogQuery.isLoading && (
+        {!local && (catalogQuery.isLoading || catalogQuery.isPlaceholderData) && (
           <div className={styles.ledger} role="status" aria-label="正在读取商品目录">
             <div className={styles.columns} aria-hidden="true">
               <span />
@@ -289,7 +483,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
           </div>
         )}
 
-        {catalogQuery.isError && (
+        {!local && catalogQuery.isError && (
           <EmptyState
             icon={<Icon name="circle-alert" size={20} />}
             title="商品目录暂时无法读取"
@@ -306,24 +500,19 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
           <EmptyState
             icon={<Icon name="library" size={20} />}
             title={searching ? '没有匹配的商品' : active ? '此分类下还没有商品' : '还没有商品'}
-            description="新增第一件商品后，它会出现在这里。"
-            action={
-              <Button variant="primary" onClick={() => open({ kind: 'catalog' })}>
-                新增商品
-              </Button>
+            description={
+              searching
+                ? '换个关键词，或清除搜索查看当前分类。'
+                : writable
+                  ? '先新增商品，再按实际件数入库。'
+                  : '此处会显示家庭已经登记的商品。'
             }
-          />
-        )}
-
-        {ready && nodes.length > 0 && filtered.length === 0 && (
-          <EmptyState
-            icon={<Icon name="search" size={20} />}
-            title="没有匹配的商品"
-            description={`没有找到包含“${search.trim()}”的商品，换个关键词或清除搜索。`}
             action={
-              <Button variant="secondary" onClick={() => setSearch('')}>
-                清除搜索
-              </Button>
+              searching ? (
+                <Button variant="secondary" onClick={() => setSearch('')}>
+                  清除搜索
+                </Button>
+              ) : undefined
             }
           />
         )}
@@ -345,10 +534,8 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
                   entry.node.name,
                   entry.spec,
                   entry.pathLabel,
-                  stock === undefined ? '在库数未记录' : stock > 0 ? `${stock} 件在库` : '无在库',
-                  locations === undefined
-                    ? '位置数未记录'
-                    : `${locations === undefined ? '位置数未记录' : `${locations} 个位置`}`,
+                  stock === undefined ? '在库数未记录' : stock > 0 ? `${stock} 件在库` : '暂无库存',
+                  locations === undefined ? '位置数未记录' : locations + ' 个位置',
                 ]
                   .filter((part) => part.length > 0)
                   .join('，');
@@ -357,8 +544,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
                     <Link
                       className={styles.row}
                       aria-label={label}
-                      to={`/catalog/${entry.node.id}`}
-                      search={{ ui: 'next', returnTo: location.pathname + location.searchStr }}
+                      {...detailLink('/catalog/' + entry.node.id, origin)}
                     >
                       <span className={styles.glyph} data-tone={entry.tone} aria-hidden="true">
                         <Icon name={entry.icon} size={18} />
@@ -386,11 +572,9 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
                             ? '在库数未记录'
                             : stock > 0
                               ? `${stock} 件在库`
-                              : '无在库'}
+                              : '暂无库存'}
                         </span>
-                        <span className={styles.locations}>
-                          {locations === undefined ? '位置数未记录' : `${locations} 个位置`}
-                        </span>
+                        {!!locations && <span className={styles.locations}>{locations} 处</span>}
                       </span>
                       <Icon name="chevron-right" size={16} className={styles.chevron} />
                     </Link>
@@ -400,7 +584,7 @@ export function CatalogScreen({ id, open }: { id?: string; open: (action: Action
             </ul>
           </div>
         )}
-        {active !== UNCATEGORIZED && catalogQuery.hasNextPage && (
+        {!local && catalogQuery.hasNextPage && (
           <Button
             variant="secondary"
             loading={catalogQuery.isFetchingNextPage}

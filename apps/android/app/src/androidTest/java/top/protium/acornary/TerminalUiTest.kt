@@ -37,17 +37,20 @@ class TerminalUiTest {
         compose.onNodeWithText("开封", useUnmergedTree = true).assertIsDisplayed()
         compose.onNodeWithText("消耗", useUnmergedTree = true).assertIsDisplayed().performClick()
         compose.onNodeWithText("整件用完", useUnmergedTree = true).assertIsDisplayed()
-        compose.onNodeWithText("扣减该数量", useUnmergedTree = true).assertIsDisplayed()
+        compose.onNodeWithText("记录消耗", useUnmergedTree = true).assertIsDisplayed()
     }
     @Test fun endedItemKeepsCompletionStateWithoutActionButtons() {
         display(StockItem("fixture", "已消耗测试物品", 3, terminal = true, state = "CONSUMED"))
-        compose.onNodeWithText("此物品已结束，不能继续消耗或开封。").assertExists()
+        compose.onNodeWithText("已用完").assertIsDisplayed()
+        compose.onNodeWithText("此物品已结束，不能继续消耗或开封。").assertDoesNotExist()
+        compose.onNodeWithText("余量未记录").assertDoesNotExist()
         compose.onNodeWithText("消耗").assertDoesNotExist()
         compose.onNodeWithText("开封").assertDoesNotExist()
     }
     @Test fun containersAreReadOnly() {
         display(StockItem("fixture", "冰箱", 1, is_container = true))
-        compose.onNodeWithText("容器作为位置浏览，编辑请在电脑上完成。").assertExists()
+        compose.onNodeWithText("容器").assertIsDisplayed()
+        compose.onNodeWithText("余量未记录").assertDoesNotExist()
         compose.onNodeWithText("消耗").assertDoesNotExist()
     }
     @Test fun printerTestActionStaysVisibleInReverseLandscapeWithLargeFont() {

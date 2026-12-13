@@ -48,7 +48,7 @@ def install(variant="release", migration=False):
         p = stage / name
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(value)
-    write("module.prop", "id=acornary_pixel3_aod\nname=Acornary Pixel 3 AOD\nversion=0.2.0-terminal\nversionCode=2\nauthor=Acornary\ndescription=Reversible Android 12 Pixel 3 ambient display integration\n")
+    write("module.prop", "id=acornary_pixel3_aod\nname=Acornary Pixel 3 AOD\nversion=0.3.0-terminal\nversionCode=3\nauthor=Acornary\ndescription=Reversible Android 12 Pixel 3 ambient display integration\n")
     write("system/etc/sysconfig/acornary-aod.xml", '<config><hidden-api-whitelisted-app package="top.protium.acornary.aod" /></config>\n')
     for module, target in [("aod", "system/priv-app/AcornaryAod/AcornaryAod.apk"), ("overlay", "system/product/overlay/AcornaryAodOverlay.apk")]:
         p = stage / target
