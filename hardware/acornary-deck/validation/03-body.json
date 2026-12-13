@@ -1,0 +1,83 @@
+{
+  "features": [
+    {
+      "feature": "01 | Inclined cradle blank",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "02 | Integral rearward wedge",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "03 | Open-top phone pocket",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "04 | U-shaped bezel retention",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "05 | Open underside and ballast roof",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "06 | Rear ventilation and camera clearance",
+      "health": "0",
+      "sketch_fully_constrained": true
+    },
+    {
+      "feature": "07 | Exposed straight USB-C connection",
+      "health": "0",
+      "sketch_fully_constrained": true
+    }
+  ],
+  "solid": true,
+  "volume_cm3": 62.7038910138769,
+  "bbox_mm": {
+    "min": [
+      -76.0,
+      1.0000000000000004,
+      0.0
+    ],
+    "max": [
+      76.0,
+      65.0,
+      73.1494646113161
+    ]
+  },
+  "sketches": [
+    {
+      "name": "01 | Cradle envelope",
+      "fully_constrained": true
+    },
+    {
+      "name": "02 | Rear support silhouette",
+      "fully_constrained": true
+    },
+    {
+      "name": "03 | Bare phone sliding slot",
+      "fully_constrained": true
+    },
+    {
+      "name": "04 | Display and top opening",
+      "fully_constrained": true
+    },
+    {
+      "name": "05 | Hollow base section",
+      "fully_constrained": true
+    },
+    {
+      "name": "06 | Large rear cooling window",
+      "fully_constrained": true
+    },
+    {
+      "name": "07 | Right short-edge USB access",
+      "fully_constrained": true
+    }
+  ]
+}

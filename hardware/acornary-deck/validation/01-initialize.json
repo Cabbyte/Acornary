@@ -1,0 +1,63 @@
+{
+  "document": "Acornary Deck",
+  "component": "Acornary Deck | Print body",
+  "sketchOrigin": [
+    0.0,
+    -0.3910321479086703,
+    0.0831164488619105
+  ],
+  "sketchX": [
+    1.0,
+    -0.3910321479086703,
+    0.0831164488619105
+  ],
+  "sketchY": [
+    0.0,
+    -0.5989438387264296,
+    -0.8950311518718952
+  ],
+  "seatSketch": [
+    0.0,
+    -1.0050798551510804,
+    0.7995360774086
+  ],
+  "normal": [
+    0.0,
+    0.9781476007338057,
+    -0.20791169081775934
+  ],
+  "parameters": {
+    "phoneLength": "145.6 mm",
+    "phoneHeight": "68.2 mm",
+    "phoneThickness": "7.9 mm",
+    "sideClearance": "0.4 mm",
+    "faceClearance": "0.5 mm",
+    "wall": "2.8 mm",
+    "frontLip": "1.8 mm",
+    "bezelOverlap": "1.6 mm",
+    "topExposure": "3 mm",
+    "rearTilt": "12 deg",
+    "seatY": "6 mm",
+    "seatZ": "9 mm",
+    "baseDepth": "65 mm",
+    "baseFront": "1 mm",
+    "ballastRoofZ": "14 mm",
+    "ballastShelfY": "41 mm",
+    "braceHeightU": "30 mm",
+    "usbOpening": "18 mm",
+    "ventMarginX": "6 mm",
+    "ventBottom": "7 mm",
+    "ventTopMargin": "8 mm",
+    "edgeRadius": "0.65 mm",
+    "slotWidth": "phoneLength + 2 * sideClearance",
+    "slotDepth": "phoneThickness + 2 * faceClearance",
+    "outerWidth": "slotWidth + 2 * wall",
+    "frameTop": "phoneHeight - topExposure",
+    "backN": "slotDepth + wall",
+    "seatU": "seatY * sin(rearTilt) + seatZ * cos(rearTilt)",
+    "screenOffset": "-seatY * cos(rearTilt) + seatZ * sin(rearTilt)",
+    "braceY": "seatY + braceHeightU * sin(rearTilt) + backN * cos(rearTilt)",
+    "braceZ": "seatZ + braceHeightU * cos(rearTilt) - backN * sin(rearTilt)",
+    "cavityFrontY": "seatY - seatZ * tan(rearTilt) + backN / cos(rearTilt) + 1 mm"
+  }
+}

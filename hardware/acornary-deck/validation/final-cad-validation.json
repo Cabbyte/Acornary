@@ -1,0 +1,323 @@
+{
+  "units": "mm",
+  "print_body_count": 1,
+  "is_solid": true,
+  "volume_cm3": 58.204651958451294,
+  "bbox_mm": {
+    "min": [
+      -76.0,
+      1.0000000000000004,
+      0.0
+    ],
+    "max": [
+      76.0,
+      65.0,
+      73.1494646113161
+    ]
+  },
+  "dimensions_mm": [
+    152.0,
+    64.0,
+    73.1494646113161
+  ],
+  "shell_geometric_centroid_mm": [
+    -0.17892112964037307,
+    29.53166391620776,
+    13.785449158953966
+  ],
+  "sketches": [
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "01 | Cradle envelope",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "02 | Rear support silhouette",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "03 | Bare phone sliding slot",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "04 | Display and top opening",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "05 | Hollow base section",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "06 | Large rear cooling window",
+      "fully_constrained": true
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "name": "07 | Right short-edge USB access",
+      "fully_constrained": true
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "name": "Reference | Published phone outline",
+      "fully_constrained": true
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "name": "Reference | Approximate 5.5 inch display",
+      "fully_constrained": true
+    }
+  ],
+  "phone_envelope_overlap_cm3": {
+    "0": 0.0,
+    "1": 0.0,
+    "5": 0.0,
+    "10": 0.0,
+    "25": 0.0,
+    "50": 0.0,
+    "75": 0.0
+  },
+  "continuous_insertion_sweep_overlap_cm3": 0.0,
+  "assumed_20x12x7_mm_usb_plug_overlap_cm3": 0.0,
+  "assumed_camera_relief_overlap_cm3": 0.0,
+  "example_120x20x3_mm_ballast_overlap_cm3": 0.0,
+  "parametric_regeneration": [
+    {
+      "parameter": "sideClearance",
+      "tested": "0.5 mm",
+      "issues": [],
+      "bodies": 1
+    },
+    {
+      "parameter": "rearTilt",
+      "tested": "15 deg",
+      "issues": [],
+      "bodies": 1
+    }
+  ],
+  "feature_health": [
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "01 | Inclined cradle blank",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "02 | Integral rearward wedge",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "03 | Open-top phone pocket",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "04 | U-shaped bezel retention",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "05 | Open underside and ballast roof",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "06 | Rear ventilation and camera clearance",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "07 | Exposed straight USB-C connection",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "08 | Rounded guide rail crowns",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "Acornary Deck | Print body",
+      "feature": "09 | Soft exterior side edges",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "feature": "Reference | Pixel 3 nominal solid",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "feature": "Reference | Approximate phone corners (not measured)",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "feature": "Reference | Display surface",
+      "state": 0,
+      "message": ""
+    },
+    {
+      "component": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "feature": "Reference | Display corners",
+      "state": 0,
+      "message": ""
+    }
+  ],
+  "parameters": {
+    "phoneLength": {
+      "expression": "145.6 mm",
+      "comment": "Pixel 3 nominal length; Google specifications. Landscape X."
+    },
+    "phoneHeight": {
+      "expression": "68.2 mm",
+      "comment": "Pixel 3 nominal width, vertical in landscape."
+    },
+    "phoneThickness": {
+      "expression": "7.9 mm",
+      "comment": "Nominal body thickness. Camera relief is separate."
+    },
+    "sideClearance": {
+      "expression": "0.4 mm",
+      "comment": "Per-side sliding clearance; trial fit required."
+    },
+    "faceClearance": {
+      "expression": "0.5 mm",
+      "comment": "Each face clearance; adjust after fit coupon."
+    },
+    "wall": {
+      "expression": "2.8 mm",
+      "comment": "Nominal structural wall."
+    },
+    "frontLip": {
+      "expression": "1.8 mm",
+      "comment": "Front retaining lip thickness."
+    },
+    "bezelOverlap": {
+      "expression": "1.6 mm",
+      "comment": "Retaining overlap onto black bezel only."
+    },
+    "topExposure": {
+      "expression": "3 mm",
+      "comment": "Phone projects above side rails; no top closure."
+    },
+    "rearTilt": {
+      "expression": "12 deg",
+      "comment": "Screen recline from vertical."
+    },
+    "seatY": {
+      "expression": "6 mm",
+      "comment": "Phone-front bottom datum, from front of footprint."
+    },
+    "seatZ": {
+      "expression": "9 mm",
+      "comment": "Phone bottom seat height above desk."
+    },
+    "baseDepth": {
+      "expression": "65 mm",
+      "comment": "Rearward tabletop support depth."
+    },
+    "baseFront": {
+      "expression": "1 mm",
+      "comment": "Front edge of support footprint."
+    },
+    "ballastRoofZ": {
+      "expression": "14 mm",
+      "comment": "Outside top of low rear ballast shelf."
+    },
+    "ballastShelfY": {
+      "expression": "41 mm",
+      "comment": "Front edge of flat ballast bonding shelf."
+    },
+    "braceHeightU": {
+      "expression": "30 mm",
+      "comment": "Rear wedge attachment along phone height."
+    },
+    "usbOpening": {
+      "expression": "18 mm",
+      "comment": "Generous opening along phone short edge; plug trial required."
+    },
+    "ventMarginX": {
+      "expression": "6 mm",
+      "comment": "Rear opening setback from phone side."
+    },
+    "ventBottom": {
+      "expression": "3.5 mm",
+      "comment": "Rear opening lower edge; clears camera reference envelope."
+    },
+    "ventTopMargin": {
+      "expression": "-10 mm",
+      "comment": "Negative value opens rear window through the top; no upper closing bar."
+    },
+    "edgeRadius": {
+      "expression": "0.65 mm",
+      "comment": "Small non-contact edge rounding."
+    },
+    "slotWidth": {
+      "expression": "phoneLength + 2 * sideClearance",
+      "comment": "Derived clear slot width."
+    },
+    "slotDepth": {
+      "expression": "phoneThickness + 2 * faceClearance",
+      "comment": "Derived clear thickness."
+    },
+    "outerWidth": {
+      "expression": "slotWidth + 2 * wall",
+      "comment": "Overall outside width."
+    },
+    "frameTop": {
+      "expression": "phoneHeight - topExposure",
+      "comment": "Top of guide rails above seat."
+    },
+    "backN": {
+      "expression": "slotDepth + wall",
+      "comment": "Back of cradle in phone-normal coordinates."
+    },
+    "seatU": {
+      "expression": "seatY * sin(rearTilt) + seatZ * cos(rearTilt)",
+      "comment": "Seat coordinate in inclined sketch."
+    },
+    "screenOffset": {
+      "expression": "seatY * cos(rearTilt) - seatZ * sin(rearTilt)",
+      "comment": "Signed inclined plane offset."
+    },
+    "braceY": {
+      "expression": "seatY + braceHeightU * sin(rearTilt) + backN * cos(rearTilt)",
+      "comment": "Derived rear wedge apex Y."
+    },
+    "braceZ": {
+      "expression": "seatZ + braceHeightU * cos(rearTilt) - backN * sin(rearTilt)",
+      "comment": "Derived rear wedge apex Z."
+    },
+    "cavityFrontY": {
+      "expression": "seatY - seatZ * tan(rearTilt) + backN / cos(rearTilt) + 1 mm",
+      "comment": "Open underside starts behind cradle back."
+    },
+    "cameraSideMargin": {
+      "expression": "2 mm",
+      "comment": "Wider camera-side rear relief; actual camera envelope requires fit check."
+    }
+  },
+  "limitations": [
+    "Actual device, camera protrusion and USB plug are not measured.",
+    "Reference phone corner rounding is visual only; fit check uses the larger rectangular nominal box.",
+    "PETG material is confirmed; printer and process shrinkage are not yet confirmed.",
+    "CAD interference checks do not replace physical fit, thermal or tipping tests."
+  ],
+  "material": "PETG"
+}

@@ -1,0 +1,14 @@
+[
+  {
+    "name": "08 | Rounded guide rail crowns",
+    "edges": 2,
+    "radius": "1.8 mm",
+    "health": "0"
+  },
+  {
+    "name": "09 | Soft exterior side edges",
+    "edges": 18,
+    "radius": "edgeRadius",
+    "health": "0"
+  }
+]

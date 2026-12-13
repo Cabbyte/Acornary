@@ -1,0 +1,46 @@
+{
+  "exports/Acornary Deck v1.3mf": {
+    "bytes": 42327,
+    "sha256": "a012719b6fd00d44711e1af39a8f56432c7f3f317fcdc7b0cbc4759485fa3186"
+  },
+  "exports/Acornary Deck - PETG fit coupon.3mf": {
+    "bytes": 2034,
+    "sha256": "ec4d11a5fe44e76fdf7056e5f4995ab6933ee3c1b606ea8d56b95ced07179421"
+  },
+  "exports/Acornary Deck v1.step": {
+    "bytes": 85776,
+    "sha256": "5d39cebb15d7d6464df73194d4b64ff8032eab523ff889b92015c8a506f7f7ab"
+  },
+  "exports/Acornary Deck v1.stl": {
+    "bytes": 137584,
+    "sha256": "04f6773e76a0f3c8410fef5bee8703e75dcb92261bea0730f914b2d21ad46cb5"
+  },
+  "exports/Acornary Deck v1.f3d": {
+    "bytes": 413150,
+    "sha256": "134f0aaad95712fc1f39265a84f644a55fff4056138f3c33c6ea1606e88d864e"
+  },
+  "exports/Acornary Deck - PETG fit coupon.stl": {
+    "bytes": 2484,
+    "sha256": "c3db0c6548b5c9c809092704e8990bea1791ce1634f3f64e3e20c5d5a4b8c5ca"
+  },
+  "README.md": {
+    "bytes": 6104,
+    "sha256": "a045ea86f08d9c0750f18e948e2d1ce4bf5528756c5af871ae796f5ff86b51f9"
+  },
+  "previews/Acornary Deck - open underside.png": {
+    "bytes": 115764,
+    "sha256": "b801e9683a2223af87db1e9fcad720cd53598d0a59de4e9ece3c5057d7e31a6f"
+  },
+  "previews/Acornary Deck - rear.png": {
+    "bytes": 97410,
+    "sha256": "e4232a9e74f53e25f991c7390e2eb2d4bd088e793a98b9fb612b0589813f13d7"
+  },
+  "previews/Acornary Deck - empty.png": {
+    "bytes": 119691,
+    "sha256": "8d42df8ff940d3aea411149fc2272283e80bba7f2bd467a7de7ae6534845c724"
+  },
+  "previews/Acornary Deck - assembled.png": {
+    "bytes": 81015,
+    "sha256": "9dcac0919f5573d7e9558daff6502a5f31e0368d052de67f60d0017256cb509e"
+  }
+}

@@ -1,0 +1,8 @@
+# Local Fusion recovery copy and intermediate API diagnostics
+/exports/Acornary Deck - checkpoint.f3d
+/validation/*-error.txt
+/validation/api-docs.txt
+/validation/appearances.json
+/validation/edges.json
+/validation/fusion-context.json
+/validation/partial.json

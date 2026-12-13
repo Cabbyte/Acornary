@@ -1,0 +1,32 @@
+{
+  "file": "Acornary Deck v1.stl",
+  "triangles": 2750,
+  "unique_vertices": 1375,
+  "degenerate_triangles": 0,
+  "nonmanifold_edges": 0,
+  "inconsistent_winding_edges": 0,
+  "connected_components": 1,
+  "bounds_mm": [
+    [
+      -76.0,
+      1.0,
+      0.0
+    ],
+    [
+      76.0,
+      65.0,
+      73.14947
+    ]
+  ],
+  "dimensions_mm": [
+    152.0,
+    64.0,
+    73.14947
+  ],
+  "signed_volume_mm3": 58203.6954716609,
+  "step_solid_count": 1,
+  "3mf_units": "millimeter",
+  "3mf_objects": 1,
+  "3mf_build_items": 1,
+  "mesh_vs_cad_volume_error_fraction": 1.6433167422301944e-05
+}

@@ -1,0 +1,5 @@
+# Keep the published CAD and mesh exports byte-for-byte identical to the print pack.
+exports/* binary
+previews/*.png binary
+*.zip binary
+README.md text eol=lf

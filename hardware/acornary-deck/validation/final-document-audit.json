@@ -1,0 +1,97 @@
+{
+  "material": "PETG",
+  "printer_model": "not specified",
+  "components": [
+    {
+      "name": "Acornary Deck | Print body",
+      "visible": true,
+      "bodies": 1,
+      "solids": true,
+      "all_sketches_constrained": true,
+      "features": [
+        {
+          "name": "01 | Inclined cradle blank",
+          "health": 0
+        },
+        {
+          "name": "02 | Integral rearward wedge",
+          "health": 0
+        },
+        {
+          "name": "03 | Open-top phone pocket",
+          "health": 0
+        },
+        {
+          "name": "04 | U-shaped bezel retention",
+          "health": 0
+        },
+        {
+          "name": "05 | Open underside and ballast roof",
+          "health": 0
+        },
+        {
+          "name": "06 | Rear ventilation and camera clearance",
+          "health": 0
+        },
+        {
+          "name": "07 | Exposed straight USB-C connection",
+          "health": 0
+        },
+        {
+          "name": "08 | Rounded guide rail crowns",
+          "health": 0
+        },
+        {
+          "name": "09 | Soft exterior side edges",
+          "health": 0
+        }
+      ]
+    },
+    {
+      "name": "REFERENCE ONLY | Pixel 3 nominal envelope - do not print",
+      "visible": true,
+      "bodies": 2,
+      "solids": true,
+      "all_sketches_constrained": true,
+      "features": [
+        {
+          "name": "Reference | Pixel 3 nominal solid",
+          "health": 0
+        },
+        {
+          "name": "Reference | Approximate phone corners (not measured)",
+          "health": 0
+        },
+        {
+          "name": "Reference | Display surface",
+          "health": 0
+        },
+        {
+          "name": "Reference | Display corners",
+          "health": 0
+        }
+      ]
+    },
+    {
+      "name": "OPTIONAL PRINT | PETG fit coupon",
+      "visible": false,
+      "bodies": 1,
+      "solids": true,
+      "all_sketches_constrained": true,
+      "features": [
+        {
+          "name": "Coupon | Outer tray",
+          "health": 0
+        },
+        {
+          "name": "Coupon | Same phone clearance",
+          "health": 0
+        },
+        {
+          "name": "Coupon | Open center",
+          "health": 0
+        }
+      ]
+    }
+  ]
+}
