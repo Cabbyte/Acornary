@@ -39,7 +39,7 @@ v1 兼容新增 `created_at`、`label_updated_at`，快照和单件详情一致�
 node dist/apps/server/src/register-terminal.js --origin=https://acornary.protium.top
 ```
 
-命令以数据库 advisory lock 串行注册同一 softwareId，验证已有 public client 的 PKCE、grant、回调和禁用状态，重复运行复用 ID。输出只有公开 `ACORNARY_TERMINAL_CLIENT_ID=...`。它不开放 HTTP 客户端管理 API。注册同时配置固定资源的 `openid offline_access inventory:read inventory:write`，使刷新令牌能够严格轮换；访问令牌 300 秒、刷新令牌 30 天。
+命令以数据库 advisory lock 串行注册同一 softwareId，验证已有 public client 的 PKCE、grant、回调和禁用状态，重复运行复用 ID。输出只有公开 `ACORNARY_TERMINAL_CLIENT_ID=...`。它不开放 HTTP 客户端管理 API。注册同时配置固定资源的 `openid offline_access inventory:read inventory:write`，使刷新令牌能够严格轮换；访问令牌 300 秒。已配置的 Android 客户端通过表单提交唯一终端资源和客户端 ID 时，每次完成授权或续期都获得新的 365 天有效期。持续使用没有固定的累计登录上限。已有有效授权在下次成功刷新时生效，已失效的授权需要重新登录。其他客户端及 MCP 的刷新期限仍为 30 天。
 
 在服务器现有私有 `app.env` 中增加以下两项后按运行流程重新创建 app：
 
@@ -56,7 +56,7 @@ ACORNARY_ANDROID_CERT_SHA256=43:86:9E:7E:B6:34:F1:4A:18:FC:EE:65:1B:C8:FF:60:2E:
 
 - Room 原子写入 session + 完整解析后的 snapshot；家庭切换清理旧缓存，退出或授权失效清理展示。
 - `noBackupFilesDir` + Android Keystore AES-GCM 保护 AppAuth 状态，AtomicFile 替换。云备份和设备迁移排除所有数据域。
-- 刷新入口由 Mutex 串行；发送前落盘 refresh-in-flight。响应丢失或进程中断后重新登录，不复用已经可能轮换的旧刷新令牌。
+- 刷新入口由 Mutex 串行；发送前落盘 refresh-in-flight。调用方取消后仍在 30 秒内完成轮换并保存结果。DNS 或连接建立失败时保留凭据，恢复联网后继续。响应丢失或轮换中进程中断后重新登录，不复用已经可能轮换的旧刷新令牌。
 - 提交前保存幂等键、原 JSON、revision、作用域。超时先查询，未知结果显示待确认。前台刷新恢复时也核对；手动重试保持相同参数和键。
 - AOD 只有同签名只读展示投影，包含家庭名、时区、同步状态、临期摘要、方向和手势开关。没有令牌字段。
 

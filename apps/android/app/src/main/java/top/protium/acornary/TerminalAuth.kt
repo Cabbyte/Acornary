@@ -5,7 +5,13 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import java.net.ConnectException
+import java.net.NoRouteToHostException
+import java.net.UnknownHostException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
@@ -70,17 +76,31 @@ class TerminalAuth internal constructor(
         if (forceRefresh) state.setNeedsTokenRefresh(true)
         if (state.needsTokenRefresh) {
             if (state.refreshToken == null) throw LoginRequired()
-            withContext(Dispatchers.IO) { vault.write(record.copy(refreshInFlight = true)) }
-            try {
-                val rotated = exchange(state.createTokenRefreshRequest(mapOf("resource" to API)))
-                if (rotated.refreshToken == null || rotated.refreshToken == state.refreshToken) throw LoginRequired()
-                state.update(rotated, null)
-                withContext(Dispatchers.IO) { vault.write(record.copy(state = state.jsonSerializeString(), refreshInFlight = false)) }
-            } catch (error: Exception) {
-                // Strict server rotation: a lost response must never reuse the old refresh token.
-                withContext(NonCancellable + Dispatchers.IO) { vault.clear() }
-                throw LoginRequired()
+            currentCoroutineContext().ensureActive()
+            // UI and sync jobs can be cancelled while the server rotates a single-use
+            // credential. Finish the bounded exchange and save its result under the mutex.
+            withContext(NonCancellable) {
+                withContext(Dispatchers.IO) { vault.write(record.copy(refreshInFlight = true)) }
+                try {
+                    val rotated = withTimeout(30_000) {
+                        exchange(state.createTokenRefreshRequest(mapOf("resource" to API)))
+                    }
+                    if (rotated.refreshToken.isNullOrBlank() || rotated.refreshToken == state.refreshToken) throw LoginRequired()
+                    state.update(rotated, null)
+                    withContext(Dispatchers.IO) { vault.write(record.copy(state = state.jsonSerializeString())) }
+                } catch (error: Exception) {
+                    // Only DNS and connection establishment failures prove the request
+                    // was not sent. Never retry an ambiguous timeout or lost response.
+                    val cause = if (error is AuthorizationException) error.cause else error
+                    if (cause is UnknownHostException || cause is ConnectException || cause is NoRouteToHostException) {
+                        withContext(Dispatchers.IO) { vault.write(record) }
+                        throw cause
+                    }
+                    withContext(Dispatchers.IO) { vault.clear() }
+                    throw LoginRequired()
+                }
             }
+            currentCoroutineContext().ensureActive()
         }
         state.accessToken ?: throw LoginRequired()
     }
@@ -91,7 +111,7 @@ class TerminalAuth internal constructor(
             service.performTokenRequest(request) { response, error ->
                 if (continuation.isActive) {
                     if (response != null && error == null) continuation.resume(response)
-                    else continuation.resumeWithException(LoginRequired())
+                    else continuation.resumeWithException(error ?: LoginRequired())
                 }
             }
         }

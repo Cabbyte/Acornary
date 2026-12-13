@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { schemas } from './index.js';
 
 export const terminalPrefix = '/api/terminal/v1';
+export const terminalRefreshSeconds = 365 * 24 * 60 * 60;
 export const terminalCallback = '/android/oauth/callback';
 export const terminalCommands = ['open_item', 'consume_item_content', 'consume_items'] as const;
 export type TerminalCommand = (typeof terminalCommands)[number];

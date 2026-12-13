@@ -76,16 +76,43 @@ class TerminalAuthTest {
         } finally { vault.clear() }
     }
 
-    @Test fun cancelledRefreshCannotLeaveAReusableOldCredential() = runBlocking {
+    @Test fun cancelledCallerStillSavesRotatedCredential() = runBlocking {
         val vault = vault()
         try {
             vault.write(expiredRecord())
             val started = CompletableDeferred<Unit>()
-            val auth = TerminalAuth(context, vault) { started.complete(Unit); awaitCancellation() }
+            val auth = TerminalAuth(context, vault) { request ->
+                started.complete(Unit)
+                delay(100)
+                TokenResponse.Builder(request).setTokenType("Bearer").setAccessToken("new-access")
+                    .setRefreshToken("new-refresh").setAccessTokenExpiresIn(300L).build()
+            }
             val job = launch { runCatching { auth.accessToken() } }
             started.await()
             job.cancelAndJoin()
-            assertNull(vault.read())
+            val saved = vault.read()!!
+            assertFalse(saved.refreshInFlight)
+            assertEquals("new-refresh", AuthState.jsonDeserialize(saved.state!!).refreshToken)
+            assertEquals("new-access", TerminalAuth(context, vault) { error("Unexpected second refresh") }.accessToken())
+        } finally { vault.clear() }
+    }
+
+    @Test fun offlineBeforeSendAllowsLaterRefreshWithoutLoggingOut() = runBlocking {
+        val vault = vault()
+        try {
+            val original = expiredRecord()
+            vault.write(original)
+            var attempts = 0
+            val auth = TerminalAuth(context, vault) { request ->
+                if (++attempts == 1) throw AuthorizationException.fromTemplate(
+                    AuthorizationException.GeneralErrors.NETWORK_ERROR, java.net.UnknownHostException())
+                TokenResponse.Builder(request).setTokenType("Bearer").setAccessToken("new-access")
+                    .setRefreshToken("new-refresh").setAccessTokenExpiresIn(300L).build()
+            }
+            assertTrue(runCatching { auth.accessToken() }.exceptionOrNull() is java.net.UnknownHostException)
+            assertEquals(original, vault.read())
+            assertEquals("new-access", auth.accessToken())
+            assertEquals(2, attempts)
         } finally { vault.clear() }
     }
 

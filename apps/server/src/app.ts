@@ -20,7 +20,7 @@ import { Readable } from 'node:stream';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { requireMcpAuth } from '@better-auth/mcp';
 import { createInsufficientScopeError } from 'better-auth/oauth2';
-import { createAuth, inventoryScopes } from './auth.js';
+import { createAuth, inventoryScopes, isTerminalExchange } from './auth.js';
 import {
   activeUser,
   memberships,
@@ -289,6 +289,7 @@ export async function buildApp(
   });
   if (auth) {
     registerTerminal(app, auth, cloud!);
+    const terminalAuth = cloud?.terminal?.clientId ? createAuth(cloud, 'terminal') : null;
     app.addContentTypeParser(
       'application/x-www-form-urlencoded',
       { parseAs: 'string' },
@@ -343,8 +344,18 @@ export async function buildApp(
           return reply.code(401).send({ error: 'unauthorized' });
         await selectOAuthHousehold(session.session.id, session.user.id, flow, body.household_id);
       }
+      const provider =
+        terminalAuth &&
+        path === '/api/auth/oauth2/token' &&
+        req.method === 'POST' &&
+        !req.headers.authorization &&
+        typeof req.body === 'string' &&
+        req.headers['content-type']?.split(';')[0].trim() === 'application/x-www-form-urlencoded' &&
+        isTerminalExchange(cloud!, req.body)
+          ? terminalAuth
+          : auth;
       return oauthRequest.run({ flow }, async () =>
-        sendResponse(reply, await auth.handler(requestFor(req))),
+        sendResponse(reply, await provider.handler(requestFor(req))),
       );
     };
     app.route({ method: ['GET', 'POST'], url: '/api/auth/*', handler });

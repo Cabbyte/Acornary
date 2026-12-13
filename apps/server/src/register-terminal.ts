@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { runtimeConfig, type RuntimeConfig } from './config.js';
 import { pool, query, transaction } from './db.js';
-import { terminalCallback, terminalPrefix } from '../../../packages/contracts/src/terminal.js';
+import { terminalCallback, terminalPrefix, terminalRefreshSeconds } from '../../../packages/contracts/src/terminal.js';
 
 /** Trusted DB provisioning only; the public auth API retains its deny-all admin policy. */
 export async function registerTerminalClient(
@@ -54,11 +54,12 @@ export async function registerTerminalClient(
     await query(
       c,
       `INSERT INTO "oauthResource" (id,identifier,name,"accessTokenTtl","refreshTokenTtl","allowedScopes",disabled,"createdAt","updatedAt","policyVersion")
-      VALUES($1,$2,'Android terminal',300,2592000,$3::jsonb,false,now(),now(),1) ON CONFLICT(identifier) DO UPDATE SET "allowedScopes"=excluded."allowedScopes","updatedAt"=now()`,
+      VALUES($1,$2,'Android terminal',300,$4,$3::jsonb,false,now(),now(),1) ON CONFLICT(identifier) DO UPDATE SET "allowedScopes"=excluded."allowedScopes","refreshTokenTtl"=excluded."refreshTokenTtl","updatedAt"=now()`,
       [
         randomUUID(),
         resource,
         JSON.stringify(['openid', 'offline_access', 'inventory:read', 'inventory:write']),
+        terminalRefreshSeconds,
       ],
     );
     await query(

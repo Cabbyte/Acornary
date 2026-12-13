@@ -10,10 +10,29 @@ import { fetchClientMetadataResource } from '@better-auth/cimd/node';
 import type { RuntimeConfig } from './config.js';
 import { pool } from './db.js';
 import type { Context } from './service.js';
-import { terminalPrefix } from '../../../packages/contracts/src/terminal.js';
+import { terminalPrefix, terminalRefreshSeconds } from '../../../packages/contracts/src/terminal.js';
 
 export const inventoryScopes = ['inventory:read', 'inventory:write'] as const;
-export function createAuth(config: Extract<RuntimeConfig, { mode: 'cloud' }>) {
+type Cloud = Extract<RuntimeConfig, { mode: 'cloud' }>;
+
+// The provider caps resource TTLs at its instance default. Use the higher ceiling
+// only for the configured native client's single-resource PKCE/refresh exchange.
+// The provider still authenticates the grant and checks its resource binding.
+export function isTerminalExchange(config: Cloud, body: string) {
+  if (!config.terminal?.clientId) return false;
+  const form = new URLSearchParams(body);
+  const single = (key: string) => (form.getAll(key).length === 1 ? form.get(key) : null);
+  const grant = single('grant_type');
+  return (
+    (grant === 'authorization_code' || grant === 'refresh_token') &&
+    single('client_id') === config.terminal.clientId &&
+    single('resource') === config.origin + terminalPrefix &&
+    !form.has('client_assertion') &&
+    !form.has('client_secret')
+  );
+}
+
+export function createAuth(config: Cloud, exchange: 'default' | 'terminal' = 'default') {
   return betterAuth({
     appName: 'Acornary',
     baseURL: config.origin,
@@ -63,11 +82,14 @@ export function createAuth(config: Extract<RuntimeConfig, { mode: 'cloud' }>) {
       }),
       mcp({
         resource: config.resource,
+        // Merge updates the previous 30-day seed without enabling disabled resources.
+        resourceSeedMode: exchange === 'terminal' ? 'merge' : 'insertOnly',
         resources: [
           {
             identifier: config.origin + terminalPrefix,
             allowedScopes: ['openid', 'offline_access', ...inventoryScopes],
             accessTokenTtl: 300,
+            refreshTokenTtl: terminalRefreshSeconds,
           },
         ],
         loginPage: '/login',
@@ -75,7 +97,7 @@ export function createAuth(config: Extract<RuntimeConfig, { mode: 'cloud' }>) {
         scopes: ['openid', 'profile', 'email', 'offline_access', ...inventoryScopes],
         grantTypes: ['authorization_code', 'refresh_token'],
         accessTokenExpiresIn: 300,
-        refreshTokenExpiresIn: 30 * 24 * 60 * 60,
+        refreshTokenExpiresIn: exchange === 'terminal' ? terminalRefreshSeconds : 30 * 24 * 60 * 60,
         refreshTokenReuseInterval: 0,
         allowDynamicClientRegistration: false,
         allowUnauthenticatedClientRegistration: false,

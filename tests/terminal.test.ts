@@ -1,7 +1,7 @@
 import { beforeAll, afterAll, it, expect, vi } from 'vitest';
 import { randomUUID, createHash } from 'node:crypto';
 import { buildApp } from '../apps/server/src/app.js';
-import { createAuth } from '../apps/server/src/auth.js';
+import { createAuth, isTerminalExchange } from '../apps/server/src/auth.js';
 import { initialize, createHousehold } from '../apps/server/src/initialize.js';
 import { manageOwner } from '../apps/server/src/owner.js';
 import { pool, query, transaction } from '../apps/server/src/db.js';
@@ -119,6 +119,8 @@ beforeAll(async () => {
   auth = createAuth(config);
   await auth.$context;
   config.terminal!.clientId = await client();
+  // Existing installations have the old 30-day resource policy.
+  await query(pool, 'UPDATE "oauthResource" SET "refreshTokenTtl"=2592000 WHERE identifier=$1', [resource]);
   app = await buildApp(ctx, 'not-a-cloud-token', false, config);
   await app.ready();
   const fetch = globalThis.fetch;
@@ -181,6 +183,18 @@ afterAll(async () => {
   await pool.end();
 });
 
+it('upgrades the prior Android seed on login without widening ambiguous exchanges', async () => {
+  const id = config.terminal!.clientId;
+  const row = (await query(pool,
+    `SELECT EXTRACT(EPOCH FROM ("expiresAt" - "createdAt"))::integer AS ttl
+     FROM "oauthRefreshToken" WHERE "clientId"=$1 AND revoked IS NULL`, [id])).rows[0];
+  expect(row.ttl).toBe(365 * 86400);
+  const form = new URLSearchParams({ grant_type: 'refresh_token', client_id: id, resource });
+  expect(isTerminalExchange(config, form.toString())).toBe(true);
+  for (const extra of ['resource=other', 'client_id=other', 'grant_type=other', 'client_secret=x']) {
+    expect(isTerminalExchange(config, form + '&' + extra)).toBe(false);
+  }
+});
 it('provisions a fixed public PKCE client idempotently without a secret', async () => {
   const softwareId = 'idempotent-test-' + randomUUID();
   const id = await registerTerminalClient(config, softwareId);
@@ -384,6 +398,22 @@ it('rejects invalid PKCE, malformed IDs and missing explicit opening time', asyn
     ).statusCode,
   ).toBe(400);
 });
+it('limits the rolling year to the configured Android client and resource', async () => {
+  const other = await client();
+  for (const [id, target, days] of [
+    [config.terminal!.clientId, resource, 365],
+    [config.terminal!.clientId, config.resource, 30],
+    [other, resource, 30],
+  ] as const) {
+    const result = await grant(undefined, target, id);
+    expect(result.expires_in).toBe(300);
+    const row = (await query(pool,
+      `SELECT EXTRACT(EPOCH FROM ("expiresAt" - "createdAt"))::integer AS ttl FROM "oauthRefreshToken"
+       WHERE "clientId"=$1 AND resources @> $2::jsonb AND revoked IS NULL ORDER BY "createdAt" DESC LIMIT 1`,
+      [id, JSON.stringify([target])])).rows[0];
+    expect(row.ttl).toBe(days * 86400);
+  }
+});
 it('rotates refresh tokens for the terminal audience and rejects reuse', async () => {
   const initial = await grant();
   expect(typeof initial.refresh_token).toBe('string');
@@ -398,7 +428,13 @@ it('rotates refresh tokens for the terminal audience and rejects reuse', async (
         resource,
       }).toString(),
     });
+  await query(pool, `UPDATE "oauthRefreshToken" SET "expiresAt"=now()+interval '1 day'
+    WHERE "clientId"=$1 AND revoked IS NULL`, [config.terminal!.clientId]);
   const next = await refresh(initial.refresh_token);
+  const renewed = await query(pool, `SELECT count(*)::int AS n FROM "oauthRefreshToken"
+    WHERE "clientId"=$1 AND revoked IS NULL AND "expiresAt" > now()+interval '364 days'`,
+    [config.terminal!.clientId]);
+  expect(renewed.rows[0].n).toBe(1);
   expect(next.statusCode, next.body).toBe(200);
   expect(typeof next.json().refresh_token).toBe('string');
   expect(next.json().refresh_token).not.toBe(initial.refresh_token);
